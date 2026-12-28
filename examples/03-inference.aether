@@ -1,6 +1,9 @@
-intent InferenceDemo {
-    fn run() {
-        let x = 42;
-        let y = x + 10;
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# Types are inferred from the assigned values.
+let x = 42
+let y = x + 10
+let label = "answer: " + str(y)
+println(label)
+assert(y == 52)

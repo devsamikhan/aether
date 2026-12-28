@@ -1,7 +1,17 @@
-intent SwarmDemo {
-    fn run() {
-        swarm_spawn(10) {
-            // Swarm code
-        }
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# Swarm basics, simulated locally: spawn N agents, each processes a share
+# of the work, results are aggregated (no real processes are started).
+fn run_swarm(agents, records):
+    let per_agent = records / agents
+    let processed = 0
+    let i = 0
+    while i < agents:
+        processed += per_agent
+        i += 1
+    return processed
+
+let processed = run_swarm(10, 1000)
+println("10 agents processed", processed, "records")
+assert(processed == 1000)

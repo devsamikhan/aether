@@ -1,5 +1,12 @@
-intent FileDemo {
-    fn run() {
-        // std::io file operations
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# File I/O with the current File module. Uses a temp file and cleans up.
+let path = "aether_example_io.tmp"
+File.write(path, "hello from AETHER\nsecond line\n")
+println("exists:", File.exists(path))
+let lines = File.lines(path)
+println("lines:", lines)
+File.delete(path)
+assert(len(lines) >= 2)
+assert(File.exists(path) == false)

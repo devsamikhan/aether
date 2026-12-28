@@ -43,7 +43,10 @@ Sql.execute("SELECT * FROM accounts WHERE user = " + req_user)
 let scan_report = Security.scan(untrusted_snippet)
 println(f"[3] Static Security Audit: Found {len(scan_report)} vulnerabilities -> {scan_report[0]['category']}, {scan_report[1]['category']}")
 
-# 4. Modern AEAD Cryptography (ChaCha20-Poly1305 + PBKDF2-HMAC-SHA256)
+# 4. Modern AEAD Cryptography (RFC 8439 ChaCha20-Poly1305, 16-byte tag,
+#    + PBKDF2-HMAC-SHA256). Key/nonce strings are SHA-256-normalized, so
+#    derive passphrase keys with PBKDF2 and use a fresh random nonce for
+#    every message under the same key — never reuse a (key, nonce) pair.
 let derived_key = Crypto.pbkdf2("MasterPassphrase!2026", "aether-salt-v4", 2000, 32)
 let nonce = Crypto.random_hex(12)
 let ciphertext = Crypto.encrypt_aead(derived_key, nonce, "Classified Aether v4 Payload", "aad:v4-header")

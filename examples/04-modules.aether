@@ -1,5 +1,11 @@
-module my_utils {
-    fn log() {
-        println("Utility log");
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# A module is just a namespace of functions; here a dict of callables
+# stands in for the old `module my_utils { ... }` block. Real imports are
+# shown in 05-imports.aether.
+fn log(msg):
+    println("[my_utils]", msg)
+
+let my_utils = {"log": log}
+my_utils["log"]("Utility log")
