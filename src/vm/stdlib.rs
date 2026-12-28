@@ -623,6 +623,7 @@ pub fn register_stdlib(globals: &mut HashMap<String, Value>) {
                 return Err("Sys.env(key) requires key".into());
             }
             let key = format!("{}", args[0]);
+            crate::vm::interpreter::with_current_vm(|vm| vm.security_policy.check_env(&key))?;
             match std::env::var(&key) {
                 Ok(val) => Ok(Value::string(val)),
                 Err(_) => Ok(Value::Nil),
@@ -1326,7 +1327,17 @@ pub fn register_stdlib(globals: &mut HashMap<String, Value>) {
         let prompt = format!("{}", args[0]);
         let model = if args.len() > 1 { format!("{}", args[1]) } else { "aether-reasoner-v1".to_string() };
 
-        if let Ok(_key) = std::env::var("AETHER_AI_API_KEY").or_else(|_| std::env::var("GEMINI_API_KEY")) {
+        // Respect allow_env: sandboxed code must not even learn whether a
+        // host API key exists in the environment.
+        let env_allowed = crate::vm::interpreter::with_current_vm(|vm| {
+            Ok(vm.security_policy.allow_env)
+        })
+        .unwrap_or(false);
+        if env_allowed
+            && std::env::var("AETHER_AI_API_KEY")
+                .or_else(|_| std::env::var("GEMINI_API_KEY"))
+                .is_ok()
+        {
             println!("[🤖 Neural Provider] Upstream key identified. Querying model: {}", model);
         }
 

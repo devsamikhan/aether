@@ -78,6 +78,18 @@ where
     unsafe { f(&mut *ptr) }
 }
 
+/// Enforces the active VM's network policy, if a VM is running on this thread.
+/// Host-side Rust callers (package manager, toolchain updater) run without a VM
+/// and are not sandbox subjects, so they pass; sandboxed Aether code always
+/// runs inside a VM and is checked against its SecurityPolicy.
+pub fn check_current_net_policy(target: &str) -> Result<(), String> {
+    let ptr = CURRENT_VM_PTR.with(|c| c.get());
+    if ptr.is_null() {
+        return Ok(());
+    }
+    unsafe { (*ptr).security_policy.check_net(target) }
+}
+
 impl VM {
     pub fn new() -> Self {
         let mut vm = Self {
@@ -1000,6 +1012,13 @@ impl VM {
                 }
                 let code = format!("{}", args[0]);
                 let mut policy = super::security::SecurityPolicy::strict_sandbox(50_000);
+                // A nested sandbox must never escalate above its parent policy:
+                // requested capabilities are intersected with the caller's.
+                let parent = with_current_vm(|vm| Ok(vm.security_policy.clone()))
+                    .unwrap_or_else(|_| super::security::SecurityPolicy::unrestricted());
+                policy.allowed_read_roots = parent.allowed_read_roots.clone();
+                policy.allowed_write_roots = parent.allowed_write_roots.clone();
+                policy.allowed_hosts = parent.allowed_hosts.clone();
                 if args.len() > 1 {
                     if let Value::Map(opts) = &args[1] {
                         let guard = opts.lock();
@@ -1007,18 +1026,31 @@ impl VM {
                             policy.fuel_limit = Some((*fuel).max(1) as u64);
                         }
                         if let Some(Value::Bool(b)) = guard.get("allow_fs_read") {
-                            policy.allow_fs_read = *b;
+                            policy.allow_fs_read = parent.allow_fs_read && *b;
                         }
                         if let Some(Value::Bool(b)) = guard.get("allow_fs_write") {
-                            policy.allow_fs_write = *b;
+                            policy.allow_fs_write = parent.allow_fs_write && *b;
                         }
                         if let Some(Value::Bool(b)) = guard.get("allow_net") {
-                            policy.allow_net = *b;
+                            policy.allow_net = parent.allow_net && *b;
+                        }
+                        if let Some(Value::Bool(b)) = guard.get("allow_env") {
+                            policy.allow_env = parent.allow_env && *b;
                         }
                         if let Some(Value::Int(depth)) = guard.get("max_call_depth") {
-                            policy.max_call_depth = (*depth).max(4) as usize;
+                            policy.max_call_depth =
+                                ((*depth).max(4) as usize).min(parent.max_call_depth);
                         }
                     }
+                }
+                if let Some(parent_limit) = parent.fuel_limit {
+                    let remaining = parent_limit.saturating_sub(parent.fuel_consumed);
+                    policy.fuel_limit = Some(
+                        policy
+                            .fuel_limit
+                            .map(|c| c.min(remaining))
+                            .unwrap_or(remaining),
+                    );
                 }
                 super::run_source_sandboxed(&code, policy)
             }),

@@ -601,33 +601,65 @@ pub fn decrypt_aead(
     Ok(chacha20_xor(&key, 1, &nonce, ciphertext))
 }
 
-pub fn random_hex(byte_len: usize) -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let mut out = String::with_capacity(byte_len * 2);
-    let mut generated = 0usize;
-    while generated < byte_len {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let seed = format!(
-            "aether-csprng-{}-{}-{:?}",
-            nanos,
-            seq,
-            std::thread::current().id()
-        );
-        let block = sha256_bytes(seed.as_bytes());
-        for &b in &block {
-            if generated >= byte_len {
-                break;
-            }
-            out.push_str(&format!("{:02x}", b));
-            generated += 1;
+/// Fills `byte_len` bytes from the operating system's CSPRNG
+/// (`/dev/urandom` on Unix, `BCryptGenRandom` with the system-preferred RNG
+/// on Windows). Fails closed: on error or unsupported platforms it returns
+/// Err instead of falling back to predictable time/counter-derived bytes.
+pub fn random_bytes(byte_len: usize) -> Result<Vec<u8>, String> {
+    let mut buf = vec![0u8; byte_len];
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut f = std::fs::File::open("/dev/urandom")
+            .map_err(|e| format!("CryptoError: OS CSPRNG unavailable: {}", e))?;
+        f.read_exact(&mut buf)
+            .map_err(|e| format!("CryptoError: OS CSPRNG read failed: {}", e))?;
+    }
+    #[cfg(windows)]
+    {
+        // BCRYPT_USE_SYSTEM_PREFERRED_RNG = 0x00000002
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                h_algorithm: *mut std::ffi::c_void,
+                pb_buffer: *mut u8,
+                cb_buffer: u32,
+                dw_flags: u32,
+            ) -> i32;
+        }
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                0x0000_0002,
+            )
+        };
+        if status != 0 {
+            return Err(format!(
+                "CryptoError: BCryptGenRandom failed with status {:#x}",
+                status
+            ));
         }
     }
-    out
+    #[cfg(not(any(unix, windows)))]
+    {
+        return Err(
+            "CryptoError: no OS CSPRNG available on this platform; refusing predictable random"
+                .to_string(),
+        );
+    }
+    Ok(buf)
+}
+
+/// Hex-encoded OS-CSPRNG bytes (see `random_bytes`). Suitable for nonces/tokens.
+pub fn random_hex(byte_len: usize) -> Result<String, String> {
+    let bytes = random_bytes(byte_len)?;
+    let mut out = String::with_capacity(byte_len * 2);
+    for b in bytes {
+        out.push_str(&format!("{:02x}", b));
+    }
+    Ok(out)
 }
 
 // =========================================================================
@@ -779,7 +811,7 @@ pub fn register_crypto_module(globals: &mut HashMap<String, Value>) {
             } else {
                 32
             };
-            Ok(Value::string(random_hex(len)))
+            Ok(Value::string(random_hex(len)?))
         }),
     );
 
