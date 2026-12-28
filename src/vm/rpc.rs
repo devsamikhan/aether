@@ -537,6 +537,7 @@ pub fn register_rpc_module(globals: &mut HashMap<String, Value>) {
                 "127.0.0.1".to_string()
             };
 
+            crate::vm::interpreter::check_current_net_policy(&format!("{}:{}", host, port))?;
             let listener = TcpListener::bind(format!("{}:{}", host, port))
                 .map_err(|e| format!("Failed to bind RPC server on {}:{}: {}", host, port, e))?;
             listener.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -569,6 +570,7 @@ pub fn register_rpc_module(globals: &mut HashMap<String, Value>) {
                 Value::Int(id) => id as u64,
                 _ => return Err("server_id must be integer".to_string()),
             };
+            crate::vm::interpreter::check_current_net_policy("Rpc.server_poll")?;
             let timeout_ms = if args.len() > 1 {
                 match args[1] {
                     Value::Int(ms) if ms > 0 => ms as u64,
@@ -686,6 +688,7 @@ pub fn register_rpc_module(globals: &mut HashMap<String, Value>) {
             let status = args[1].to_string();
             let result_val = args[2].clone();
 
+            crate::vm::interpreter::check_current_net_policy("Rpc.server_respond")?;
             let pending = get_pending_calls().lock().unwrap().remove(&call_id);
             if let Some(call) = pending {
                 let mut resp_map = HashMap::new();
@@ -716,6 +719,7 @@ pub fn register_rpc_module(globals: &mut HashMap<String, Value>) {
                 Value::Int(i) => i as u64,
                 _ => return Err("server_id must be integer".to_string()),
             };
+            crate::vm::interpreter::check_current_net_policy("Rpc.server_close")?;
             let removed = get_servers().lock().unwrap().remove(&server_id);
             Ok(Value::Bool(removed.is_some()))
         }),
@@ -738,6 +742,7 @@ pub fn register_rpc_module(globals: &mut HashMap<String, Value>) {
                 "127.0.0.1".to_string()
             };
 
+            crate::vm::interpreter::check_current_net_policy(&format!("{}:{}", host, port))?;
             let stream = TcpStream::connect((host.as_str(), port)).map_err(|e| {
                 format!(
                     "Failed to connect to RPC server at {}:{}: {}",
@@ -783,6 +788,7 @@ pub fn register_rpc_module(globals: &mut HashMap<String, Value>) {
                 5000
             };
 
+            crate::vm::interpreter::check_current_net_policy("Rpc.client_call")?;
             let client_arc = {
                 let clients = get_clients().lock().unwrap();
                 clients.get(&client_id).cloned().ok_or_else(|| format!("Client {} not found", client_id))?
@@ -838,6 +844,7 @@ pub fn register_rpc_module(globals: &mut HashMap<String, Value>) {
                 Value::Int(i) => i as u64,
                 _ => return Err("client_id must be integer".to_string()),
             };
+            crate::vm::interpreter::check_current_net_policy("Rpc.client_close")?;
             let removed = get_clients().lock().unwrap().remove(&client_id);
             Ok(Value::Bool(removed.is_some()))
         }),

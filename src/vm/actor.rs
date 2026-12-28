@@ -449,6 +449,7 @@ pub fn register_actor_module(globals: &mut HashMap<String, Value>) {
                 _ => return Err("port must be integer".into()),
             };
 
+            crate::vm::interpreter::check_current_net_policy(&format!("{}:{}", host, port))?;
             let stream = TcpStream::connect((host.as_str(), port))
                 .map_err(|e| format!("Failed to connect to cluster node {}: {}", node_name, e))?;
             stream.set_nodelay(true).map_err(|e| e.to_string())?;
@@ -478,6 +479,7 @@ pub fn register_actor_module(globals: &mut HashMap<String, Value>) {
             let target_actor = args[1].to_string();
             let msg_payload = args[2].to_string();
 
+            crate::vm::interpreter::check_current_net_policy("Actor.cluster_send")?;
             let nodes = get_cluster_nodes().lock().unwrap();
             let node = nodes
                 .get(&node_name)
@@ -514,6 +516,7 @@ pub fn register_actor_module(globals: &mut HashMap<String, Value>) {
                 _ => return Err("port must be integer".into()),
             };
 
+            crate::vm::interpreter::check_current_net_policy(&format!("127.0.0.1:{}", port))?;
             let listener = TcpListener::bind(("127.0.0.1", port))
                 .map_err(|e| format!("Cluster bind on port {} failed: {}", port, e))?;
             listener.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -541,6 +544,7 @@ pub fn register_actor_module(globals: &mut HashMap<String, Value>) {
                 _ => return Err("listener_id must be integer".into()),
             };
 
+            crate::vm::interpreter::check_current_net_policy("Actor.cluster_poll")?;
             let listener_arc = {
                 let listeners = CLUSTER_LISTENERS
                     .get_or_init(|| Mutex::new(HashMap::new()))

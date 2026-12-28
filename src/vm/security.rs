@@ -148,6 +148,16 @@ impl SecurityPolicy {
         Ok(())
     }
 
+    pub fn check_env(&self, key: &str) -> Result<(), String> {
+        if !self.allow_env {
+            return Err(format!(
+                "PermissionDeniedError: Environment variable access to '{}' is blocked by SecurityPolicy",
+                key
+            ));
+        }
+        Ok(())
+    }
+
     pub fn check_ffi(&self, action: &str) -> Result<(), String> {
         if !self.allow_ffi {
             return Err(format!(

@@ -7,6 +7,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+/// Sandbox gate: every network native must pass the active VM's SecurityPolicy
+/// (allow_net + allowed_hosts) before touching a socket. Listener/request/
+/// WebSocket IDs are global counters, so operations on existing connections
+/// are gated too — otherwise sandboxed code could guess a host-created ID.
+fn check_net_policy(target: &str) -> Result<(), String> {
+    super::interpreter::check_current_net_policy(target)
+}
+
 static NEXT_LISTENER_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -180,6 +188,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
             "Hello from Project AETHER Native HTTP Server!".to_string()
         };
 
+        check_net_policy(&format!("127.0.0.1:{}", port))?;
         let listener = TcpListener::bind(format!("127.0.0.1:{}", port))
             .map_err(|e| format!("Failed to bind port {}: {}", port, e))?;
         listener.set_nonblocking(false).map_err(|e| e.to_string())?;
@@ -233,6 +242,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
                 ("127.0.0.1".to_string(), 8080)
             };
 
+            check_net_policy(&format!("{}:{}", host, port))?;
             let listener = TcpListener::bind(format!("{}:{}", host, port))
                 .map_err(|e| format!("Failed to bind to {}:{}: {}", host, port, e))?;
 
@@ -255,6 +265,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
                 _ => return Err("Listener ID must be an integer".to_string()),
             };
 
+            check_net_policy("Http.accept")?;
             let timeout_opt = if args.len() > 1 {
                 match args[1] {
                     Value::Int(ms) if ms > 0 => Some(Duration::from_millis(ms as u64)),
@@ -320,6 +331,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
                 _ => return Err("Request ID must be an integer".to_string()),
             };
 
+            check_net_policy("Http.respond")?;
             let status = if args.len() > 1 {
                 match args[1] {
                     Value::Int(s) => s as u16,
@@ -411,6 +423,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
                 _ => return Err("Listener ID must be an integer".to_string()),
             };
 
+            check_net_policy("Http.close")?;
             let closed = with_listeners(|map| map.remove(&listener_id).is_some());
             Ok(Value::Bool(closed))
         }),
@@ -423,6 +436,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
         if args.is_empty() {
             return Err("WebSocket.upgrade expects request map or request id".to_string());
         }
+        check_net_policy("WebSocket.upgrade")?;
         let (req_id, ws_key) = if let Value::Map(m) = &args[0] {
             let guard = m.lock();
             let id = match guard.get("id") {
@@ -474,6 +488,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
             return Err("WebSocket.connect(url) expects URL string".to_string());
         }
         let url_str = args[0].to_string();
+        check_net_policy(&url_str)?;
         let parsed = parse_url_parts(&url_str)?;
         let tcp_stream = connect_tcp_with_dns(&parsed.host, parsed.port)
             .map_err(|e| format!("WebSocket connect to {}:{} failed: {}", parsed.host, parsed.port, e))?;
@@ -488,16 +503,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
             WsStream::Plain(tcp_stream)
         };
 
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let mut key_bytes = [0u8; 16];
-        let mut s = nanos;
-        for b in &mut key_bytes {
-            s = s.wrapping_mul(6364136223846793005).wrapping_add(1);
-            *b = (s >> 32) as u8;
-        }
+        let key_bytes = crate::vm::crypto::random_bytes(16)?;
         let sec_key = crate::vm::crypto::base64_encode(&key_bytes);
 
         let is_default_port = (parsed.is_tls && parsed.port == 443) || (!parsed.is_tls && parsed.port == 80);
@@ -548,6 +554,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
                 Value::Int(id) => id as u64,
                 _ => return Err("ws_id must be an integer".to_string()),
             };
+            check_net_policy("WebSocket.send")?;
             let payload_str = args[1].to_string();
             let opcode = if args.len() > 2 && args[2].is_truthy() {
                 0x2
@@ -563,7 +570,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
                     Ok((Arc::clone(&conn.stream), conn.is_client))
                 })?;
 
-            let frame = encode_ws_frame(payload_str.as_bytes(), opcode, is_client);
+            let frame = encode_ws_frame(payload_str.as_bytes(), opcode, is_client)?;
             let mut stream = stream_arc.lock();
             stream.write_all(&frame).map_err(|e| e.to_string())?;
             stream.flush().map_err(|e| e.to_string())?;
@@ -582,6 +589,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
                 Value::Int(id) => id as u64,
                 _ => return Err("ws_id must be an integer".to_string()),
             };
+            check_net_policy("WebSocket.recv")?;
             let timeout_ms = if args.len() > 1 {
                 match args[1] {
                     Value::Int(ms) if ms > 0 => Some(Duration::from_millis(ms as u64)),
@@ -633,10 +641,11 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
                         map.insert("data".to_string(), Value::string(""));
                         Ok(Value::map(map))
                     } else if opcode == 0x9 {
-                        let pong = encode_ws_frame(&payload, 0xA, is_client);
-                        let mut stream = stream_arc.lock();
-                        let _ = stream.write_all(&pong);
-                        let _ = stream.flush();
+                        if let Ok(pong) = encode_ws_frame(&payload, 0xA, is_client) {
+                            let mut stream = stream_arc.lock();
+                            let _ = stream.write_all(&pong);
+                            let _ = stream.flush();
+                        }
 
                         let mut map = HashMap::new();
                         map.insert("type".to_string(), Value::string("ping"));
@@ -686,9 +695,11 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
                 Value::Int(id) => id as u64,
                 _ => return Err("ws_id must be an integer".to_string()),
             };
+            check_net_policy("WebSocket.close")?;
             let conn_opt = with_websockets(|map| map.remove(&ws_id));
             if let Some(conn) = conn_opt {
-                let close_frame = encode_ws_frame(&1000u16.to_be_bytes(), 0x8, conn.is_client);
+                let close_frame = encode_ws_frame(&1000u16.to_be_bytes(), 0x8, conn.is_client)
+                    .unwrap_or_default();
                 let mut stream = conn.stream.lock();
                 let _ = stream.write_all(&close_frame);
                 let _ = stream.flush();
@@ -710,6 +721,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
                 Value::Int(id) => id as u64,
                 _ => return Err("ws_id must be an integer".to_string()),
             };
+            check_net_policy("WebSocket.is_open")?;
             let open = with_websockets(|map| map.contains_key(&ws_id));
             Ok(Value::Bool(open))
         }),
@@ -743,6 +755,7 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
                     )
                 }
             };
+            check_net_policy("WebSocket.broadcast")?;
             let message = args[1].to_string();
 
             let targets = with_websockets(|map| {
@@ -759,7 +772,13 @@ pub fn register_net_module(globals: &mut HashMap<String, Value>) {
             let mut failed_ids = Vec::new();
 
             for (id, stream_arc, is_client) in targets {
-                let frame = encode_ws_frame(message.as_bytes(), 0x1, is_client);
+                let frame = match encode_ws_frame(message.as_bytes(), 0x1, is_client) {
+                    Ok(f) => f,
+                    Err(_) => {
+                        failed_ids.push(id);
+                        continue;
+                    }
+                };
                 let mut stream = stream_arc.lock();
                 if stream.write_all(&frame).is_ok() && stream.flush().is_ok() {
                     count += 1;
@@ -1164,6 +1183,7 @@ pub fn http_fetch_raw(
     let mut current_body = post_body.to_string();
 
     for hop in 0..=MAX_REDIRECTS {
+        check_net_policy(&current_url)?;
         let parsed = parse_url_parts(&current_url)?;
         let tcp_stream = connect_tcp_with_dns(&parsed.host, parsed.port)?;
         let _ = tcp_stream.set_read_timeout(Some(Duration::from_secs(15)));
@@ -1310,7 +1330,7 @@ enum WsFrameResult {
     Closed,
 }
 
-fn encode_ws_frame(payload: &[u8], opcode: u8, mask: bool) -> Vec<u8> {
+fn encode_ws_frame(payload: &[u8], opcode: u8, mask: bool) -> Result<Vec<u8>, String> {
     let mut frame = Vec::new();
     let b0 = 0x80 | (opcode & 0x0F);
     frame.push(b0);
@@ -1329,16 +1349,9 @@ fn encode_ws_frame(payload: &[u8], opcode: u8, mask: bool) -> Vec<u8> {
     }
 
     if mask {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .subsec_nanos();
-        let mask_key = [
-            (nanos & 0xFF) as u8 ^ 0x5A,
-            ((nanos >> 8) & 0xFF) as u8 ^ 0xA5,
-            ((nanos >> 16) & 0xFF) as u8 ^ 0x3C,
-            ((nanos >> 24) & 0xFF) as u8 ^ 0xC3,
-        ];
+        // RFC 6455 masking keys must be unpredictable (CSPRNG), not time-derived.
+        let mask_bytes = crate::vm::crypto::random_bytes(4)?;
+        let mask_key = [mask_bytes[0], mask_bytes[1], mask_bytes[2], mask_bytes[3]];
         frame.extend_from_slice(&mask_key);
         for (i, &b) in payload.iter().enumerate() {
             frame.push(b ^ mask_key[i % 4]);
@@ -1347,7 +1360,7 @@ fn encode_ws_frame(payload: &[u8], opcode: u8, mask: bool) -> Vec<u8> {
         frame.extend_from_slice(payload);
     }
 
-    frame
+    Ok(frame)
 }
 
 fn decode_ws_frame<R: Read>(stream: &mut R) -> WsFrameResult {
