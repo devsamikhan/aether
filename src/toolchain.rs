@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-pub const AETHER_VERSION: &str = "1.1.0";
+/// Single source of truth for the version: `Cargo.toml`.
+pub const AETHER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const AETHER_RELEASE_CHANNEL: &str = "stable-x86_64";
 
 // ==============================================================================
@@ -575,12 +576,12 @@ channel = "stable"
 
     let readme = if has_frontend {
         format!(
-            "# {}\n\nCreated with AETHER 2.0 Universal Multi-Framework Engine\nTemplate: {}\n\n## 1. Run Host Service\n```bash\naether run src/main.ae\n```\n\n## 2. Live Hot-Reload UI (Browser Live Dev)\n```bash\naether live frontend/ --open\n```\n\n## 3. Bundle Android APK (Zero Android Studio / Gradle)\n```bash\naether bundle frontend/ --target apk -o {}_app.apk\n```\n\n## 4. Bundle Windows Native (.exe)\n```bash\naether bundle frontend/ --target desktop -o {}_app.exe\n```\n",
+            "# {}\n\nCreated with AETHER Universal Multi-Framework Engine\nTemplate: {}\n\n## 1. Run Host Service\n```bash\naether run src/main.ae\n```\n\n## 2. Live Hot-Reload UI (Browser Live Dev)\n```bash\naether live frontend/ --open\n```\n\n## 3. Bundle Android APK (Zero Android Studio / Gradle)\n```bash\naether bundle frontend/ --target apk -o {}_app.apk\n```\n\n## 4. Bundle Windows Native (.exe)\n```bash\naether bundle frontend/ --target desktop -o {}_app.exe\n```\n",
             name, template_data.description, name, name
         )
     } else {
         format!(
-            "# {}\n\nCreated with AETHER 2.0 ({})\n\n## Run\n```bash\naether run src/main.ae\n```\n\n## Test\n```bash\naether test\n```\n",
+            "# {}\n\nCreated with AETHER ({})\n\n## Run\n```bash\naether run src/main.ae\n```\n\n## Test\n```bash\naether test\n```\n",
             name, template_data.description
         )
     };
@@ -591,12 +592,15 @@ channel = "stable"
 }
 
 // ==============================================================================
-// 6. Production Stress & Performance Scorecard Runner (`aether bench`)
+// 6. Local Benchmark Runner (`aether bench`) — AETHER-only, single-run timings
 // ==============================================================================
 
 pub fn run_production_benchmarks() -> Result<(), String> {
     println!("================================================================================");
-    println!("🏆 AETHER 2.0 PRODUCTION BENCHMARK SCORECARD");
+    println!(
+        "AETHER {} LOCAL BENCHMARKS (single run, this machine only)",
+        AETHER_VERSION
+    );
     println!(
         "Hardware: {} ({}) | Runtime: Native Bytecode VM + Cranelift",
         env::consts::ARCH,
@@ -617,10 +621,7 @@ let r = fib(25)
     let _ = crate::vm::run_source(fib_code)?;
     let fib_time = t0.elapsed();
     println!("  [1] Deep Call-Stack Recursion (fib 25):");
-    println!(
-        "      Result: 75,025 | Latency: {:.2?} (Python takes ~300ms)",
-        fib_time
-    );
+    println!("      Result: 75,025 | Latency: {:.2?}", fib_time);
 
     // Benchmark 2: In-Memory Columnar DataFrame Math (10,000 rows aggregation)
     let t1 = Instant::now();
@@ -642,10 +643,7 @@ let total = val_col.sum()
     let _ = crate::vm::run_source(df_code)?;
     let df_time = t1.elapsed();
     println!("\n  [2] Columnar Vectorized DataFrame (1,000 objects filter + sum):");
-    println!(
-        "      Latency: {:.2?} (Apache Arrow grade memory throughput)",
-        df_time
-    );
+    println!("      Latency: {:.2?}", df_time);
 
     // Benchmark 3: Knowledge Graph Shortest Path (Dijkstra)
     let t2 = Instant::now();
@@ -666,10 +664,7 @@ let p = g.shortest_path(1, 200)
     let _ = crate::vm::run_source(graph_code)?;
     let graph_time = t2.elapsed();
     println!("\n  [3] Knowledge Graph Dijkstra Traversal (200-hop linear graph):");
-    println!(
-        "      Latency: {:.2?} (Sub-millisecond multi-hop reasoning)",
-        graph_time
-    );
+    println!("      Latency: {:.2?}", graph_time);
 
     // Benchmark 4: Hot-Reload Live Code Swapping
     let t3 = Instant::now();
@@ -682,13 +677,12 @@ let v = fast_kernel(5)
     let _ = crate::vm::run_source(live_code)?;
     let live_time = t3.elapsed();
     println!("\n  [4] Zero-Downtime Hot Code Reloading (Parse + Compile + Swap):");
-    println!(
-        "      Latency: {:.2?} (Erlang BEAM grade microsecond upgrade)",
-        live_time
-    );
+    println!("      Latency: {:.2?}", live_time);
 
     println!("\n================================================================================");
-    println!("✨ BENCHMARK VERDICT: 100% PRODUCTION READY (ENTERPRISE GRADE)");
+    println!("Note: these are single-run local timings of AETHER only. No");
+    println!("cross-language comparison was performed, and no production-");
+    println!("readiness verdict follows from them. See README \"Performance\".");
     println!("================================================================================\n");
 
     Ok(())
