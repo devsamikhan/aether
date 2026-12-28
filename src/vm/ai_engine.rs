@@ -231,7 +231,7 @@ impl LocalAgent {
         let response = if lower.contains("who are you") || lower.contains("identity") {
             format!("I am {}, an autonomous on-device AI Agent running natively on the AETHER 2.0 VM runtime without external dependencies.{}", self.name, context_addon)
         } else if lower.contains("syntax") || lower.contains("aether") {
-            format!("AETHER 2.0 combines Python-like zero-ceremony syntax with native C/C++ execution speed: functions use `fn` or `def`, variables use `let`, intents use `intent require: ensure:`, and pipelines use `|>`.{}", context_addon)
+            format!("AETHER 1.1.0 combines Python-like zero-ceremony syntax with a built-in AI stack and verifiable agent security (native Rust kernels are fast; general VM code is comparable to or slower than CPython): functions use `fn` or `def`, variables use `let`, intents use `intent require: ensure:`, and pipelines use `|>`.{}", context_addon)
         } else if lower.contains("performance")
             || lower.contains("fast")
             || lower.contains("benchmark")

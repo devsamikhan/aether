@@ -458,8 +458,31 @@ pub fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32, dk_len:
 }
 
 // =========================================================================
-// ChaCha20 Stream Cipher (RFC 8439) + Authenticated AEAD Envelope
+// ChaCha20-Poly1305 AEAD (RFC 8439 §2.8)
 // =========================================================================
+//
+// This is the real RFC 8439 construction: the Poly1305 one-time key is the
+// first 32 bytes of the ChaCha20 block with counter 0, the plaintext is
+// encrypted with ChaCha20 starting at counter 1, and the 16-byte Poly1305
+// tag authenticates `aad || pad16(aad) || ciphertext || pad16(ciphertext)
+// || len(aad) as u64 LE || len(ciphertext) as u64 LE`.
+//
+// BREAKING CHANGE: earlier Aether versions appended a 32-byte HMAC-SHA256
+// tag instead of the 16-byte Poly1305 tag. Tokens produced by those
+// versions will NOT decrypt with this code (and vice versa); re-encrypt
+// any stored tokens. The `encrypt_aead`/`decrypt_aead` signatures and the
+// Aether-level `Crypto.encrypt_aead`/`Crypto.decrypt_aead` API are
+// unchanged.
+//
+// Key/nonce caveat: the string API below normalizes the caller's key and
+// nonce strings by hashing them with SHA-256 (key = SHA-256(key_str),
+// nonce = first 12 bytes of SHA-256(nonce_str)). Hashing is NOT a
+// password KDF and adds no entropy: a weak/passphrase key string stays
+// weak (run it through `Crypto.pbkdf2` with a random salt first), and the
+// nonce string must still be unique for every message encrypted under
+// the same key — reusing a (key, nonce) pair with ChaCha20-Poly1305
+// leaks the XOR of the plaintexts and the Poly1305 one-time key.
+// Prefer a fresh random nonce (e.g. `Crypto.random_hex(12)`) per message.
 
 #[inline]
 fn quarter_round(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
@@ -540,6 +563,9 @@ pub fn chacha20_xor(
 }
 
 fn normalize_key_nonce(key_str: &str, nonce_str: &str) -> ([u8; 32], [u8; 12]) {
+    // See the module caveat above: SHA-256 normalization only reshapes the
+    // strings to 32/12 bytes; it is not a KDF and does not make a reused
+    // nonce safe.
     let key = sha256_bytes(key_str.as_bytes());
     let nonce_hash = sha256_bytes(nonce_str.as_bytes());
     let mut nonce = [0u8; 12];
@@ -547,31 +573,194 @@ fn normalize_key_nonce(key_str: &str, nonce_str: &str) -> ([u8; 32], [u8; 12]) {
     (key, nonce)
 }
 
-fn compute_aead_tag(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], ciphertext: &[u8]) -> [u8; 32] {
-    let subkey_block = chacha20_block(key, 0, nonce);
-    let mut mac_input = Vec::with_capacity(aad.len() + ciphertext.len() + 28);
-    mac_input.extend_from_slice(nonce);
-    mac_input.extend_from_slice(&(aad.len() as u64).to_le_bytes());
-    mac_input.extend_from_slice(aad);
-    mac_input.extend_from_slice(&(ciphertext.len() as u64).to_le_bytes());
-    mac_input.extend_from_slice(ciphertext);
-    hmac_sha256_bytes(&subkey_block[0..32], &mac_input)
+/// Poly1305 one-time authenticator (RFC 8439 §2.5), 26-bit limb
+/// implementation. `key` is the 32-byte one-time key (r || s); r is
+/// clamped as specified in §2.5.2. The key must never be reused.
+pub fn poly1305_mac(key: &[u8; 32], message: &[u8]) -> [u8; 16] {
+    const MASK: u64 = (1 << 26) - 1;
+    let load32 = |b: &[u8]| -> u64 { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64 };
+
+    // Clamped r in 26-bit limbs (clamp masks folded in).
+    let r0 = load32(&key[0..4]) & 0x3ff_ffff;
+    let r1 = (load32(&key[3..7]) >> 2) & 0x3ff_ff03;
+    let r2 = (load32(&key[6..10]) >> 4) & 0x3ff_c0ff;
+    let r3 = (load32(&key[9..13]) >> 6) & 0x3f0_3fff;
+    let r4 = (load32(&key[12..16]) >> 8) & 0x00f_ffff;
+    let (s1, s2, s3, s4) = (r1 * 5, r2 * 5, r3 * 5, r4 * 5);
+
+    let (mut h0, mut h1, mut h2, mut h3, mut h4) = (0u64, 0u64, 0u64, 0u64, 0u64);
+
+    for chunk in message.chunks(16) {
+        // Append the 1 byte after the block (§2.5.2: n += 2^(8*len)).
+        let mut block = [0u8; 16];
+        block[..chunk.len()].copy_from_slice(chunk);
+        let hibit = if chunk.len() == 16 {
+            1u64 << 24
+        } else {
+            block[chunk.len()] = 1;
+            0
+        };
+        h0 += load32(&block[0..4]) & MASK;
+        h1 += (load32(&block[3..7]) >> 2) & MASK;
+        h2 += (load32(&block[6..10]) >> 4) & MASK;
+        h3 += (load32(&block[9..13]) >> 6) & MASK;
+        h4 += (load32(&block[12..16]) >> 8) | hibit;
+
+        // h = (h + block) * r mod (2^130 - 5)
+        let d0 = h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1;
+        let mut d1 = h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2;
+        let mut d2 = h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3;
+        let mut d3 = h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * s4;
+        let mut d4 = h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0;
+
+        let mut c = d0 >> 26;
+        h0 = d0 & MASK;
+        d1 += c;
+        c = d1 >> 26;
+        h1 = d1 & MASK;
+        d2 += c;
+        c = d2 >> 26;
+        h2 = d2 & MASK;
+        d3 += c;
+        c = d3 >> 26;
+        h3 = d3 & MASK;
+        d4 += c;
+        c = d4 >> 26;
+        h4 = d4 & MASK;
+        h0 += c * 5;
+        c = h0 >> 26;
+        h0 &= MASK;
+        h1 += c;
+    }
+
+    // Full carry propagation.
+    let mut c = h1 >> 26;
+    h1 &= MASK;
+    h2 += c;
+    c = h2 >> 26;
+    h2 &= MASK;
+    h3 += c;
+    c = h3 >> 26;
+    h3 &= MASK;
+    h4 += c;
+    c = h4 >> 26;
+    h4 &= MASK;
+    h0 += c * 5;
+    c = h0 >> 26;
+    h0 &= MASK;
+    h1 += c;
+
+    // Compute h + -p and select it iff h >= p (branch-free).
+    let mut g0 = h0 + 5;
+    c = g0 >> 26;
+    g0 &= MASK;
+    let mut g1 = h1 + c;
+    c = g1 >> 26;
+    g1 &= MASK;
+    let mut g2 = h2 + c;
+    c = g2 >> 26;
+    g2 &= MASK;
+    let mut g3 = h3 + c;
+    c = g3 >> 26;
+    g3 &= MASK;
+    let g4 = h4 as i64 + c as i64 - (1i64 << 26);
+
+    // mask = all-ones iff h >= p (g4 >= 0).
+    let mask = !((g4 >> 63) as u64); // g4<0 -> 0, else u64::MAX
+    let nmask = !mask;
+    h0 = (h0 & nmask) | (g0 & mask);
+    h1 = (h1 & nmask) | (g1 & mask);
+    h2 = (h2 & nmask) | (g2 & mask);
+    h3 = (h3 & nmask) | (g3 & mask);
+    h4 = (h4 & nmask) | ((g4 as u64) & mask);
+
+    // Serialize h mod 2^128 and add s (key[16..32]).
+    let f0 = (h0 | (h1 << 26)) as u32 as u64;
+    let f1 = ((h1 >> 6) | (h2 << 20)) as u32 as u64;
+    let f2 = ((h2 >> 12) | (h3 << 14)) as u32 as u64;
+    let f3 = ((h3 >> 18) | (h4 << 8)) as u32 as u64;
+
+    let mut out = [0u8; 16];
+    let mut acc = f0 + load32(&key[16..20]);
+    out[0..4].copy_from_slice(&(acc as u32).to_le_bytes());
+    acc = f1 + load32(&key[20..24]) + (acc >> 32);
+    out[4..8].copy_from_slice(&(acc as u32).to_le_bytes());
+    acc = f2 + load32(&key[24..28]) + (acc >> 32);
+    out[8..12].copy_from_slice(&(acc as u32).to_le_bytes());
+    acc = f3 + load32(&key[28..32]) + (acc >> 32);
+    out[12..16].copy_from_slice(&(acc as u32).to_le_bytes());
+    out
 }
 
-/// Encrypts `plaintext` with RFC 8439 ChaCha20 and appends a 256-bit authenticated tag,
-/// returning a Base64-encoded AEAD token.
+/// RFC 8439 §2.8 Poly1305 tag over the padded AAD/ciphertext framing.
+fn compute_aead_tag(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], ciphertext: &[u8]) -> [u8; 16] {
+    // One-time Poly1305 key: first 32 bytes of the counter-0 block.
+    let block0 = chacha20_block(key, 0, nonce);
+    let mut poly_key = [0u8; 32];
+    poly_key.copy_from_slice(&block0[0..32]);
+
+    let mut mac_data = Vec::with_capacity(aad.len() + ciphertext.len() + 48);
+    mac_data.extend_from_slice(aad);
+    mac_data.resize(mac_data.len() + (16 - aad.len() % 16) % 16, 0);
+    mac_data.extend_from_slice(ciphertext);
+    mac_data.resize(mac_data.len() + (16 - ciphertext.len() % 16) % 16, 0);
+    mac_data.extend_from_slice(&(aad.len() as u64).to_le_bytes());
+    mac_data.extend_from_slice(&(ciphertext.len() as u64).to_le_bytes());
+    poly1305_mac(&poly_key, &mac_data)
+}
+
+/// Raw RFC 8439 ChaCha20-Poly1305 encryption with a 32-byte key and
+/// 12-byte nonce. Returns (ciphertext, 16-byte tag).
+pub fn chacha20_poly1305_encrypt(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    plaintext: &[u8],
+    aad: &[u8],
+) -> (Vec<u8>, [u8; 16]) {
+    let ciphertext = chacha20_xor(key, 1, nonce, plaintext);
+    let tag = compute_aead_tag(key, nonce, aad, &ciphertext);
+    (ciphertext, tag)
+}
+
+/// Raw RFC 8439 ChaCha20-Poly1305 decryption; verifies the tag in
+/// constant time before decrypting.
+pub fn chacha20_poly1305_decrypt(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    ciphertext: &[u8],
+    aad: &[u8],
+    tag: &[u8; 16],
+) -> Result<Vec<u8>, String> {
+    let expected_tag = compute_aead_tag(key, nonce, aad, ciphertext);
+    if !constant_time_eq(tag, &expected_tag) {
+        return Err(
+            "CryptoError: AEAD authentication tag mismatch (tampered ciphertext or wrong key/AAD)"
+                .to_string(),
+        );
+    }
+    Ok(chacha20_xor(key, 1, nonce, ciphertext))
+}
+
+/// Encrypts `plaintext` with RFC 8439 ChaCha20-Poly1305 and appends the
+/// 16-byte Poly1305 tag, returning a Base64-encoded AEAD token
+/// (`base64(ciphertext || tag)`).
+///
+/// BREAKING: tokens from earlier Aether versions (32-byte HMAC-SHA256
+/// tag) are not compatible. Key/nonce strings are SHA-256-normalized —
+/// see the caveat at the top of this section; the nonce string must be
+/// unique per message under the same key.
 pub fn encrypt_aead(key_str: &str, nonce_str: &str, plaintext: &[u8], aad: &[u8]) -> String {
     let (key, nonce) = normalize_key_nonce(key_str, nonce_str);
-    let ciphertext = chacha20_xor(&key, 1, &nonce, plaintext);
-    let tag = compute_aead_tag(&key, &nonce, aad, &ciphertext);
+    let (ciphertext, tag) = chacha20_poly1305_encrypt(&key, &nonce, plaintext, aad);
 
-    let mut payload = Vec::with_capacity(ciphertext.len() + 32);
+    let mut payload = Vec::with_capacity(ciphertext.len() + 16);
     payload.extend_from_slice(&ciphertext);
     payload.extend_from_slice(&tag);
     base64_encode(&payload)
 }
 
-/// Verifies the AEAD authentication tag in constant time and decrypts the ChaCha20 ciphertext.
+/// Verifies the 16-byte Poly1305 tag in constant time and decrypts a
+/// token produced by `encrypt_aead`.
 pub fn decrypt_aead(
     key_str: &str,
     nonce_str: &str,
@@ -579,26 +768,18 @@ pub fn decrypt_aead(
     aad: &[u8],
 ) -> Result<Vec<u8>, String> {
     let payload = base64_decode(encoded_payload)?;
-    if payload.len() < 32 {
+    if payload.len() < 16 {
         return Err(
             "CryptoError: Invalid AEAD payload (shorter than authentication tag)".to_string(),
         );
     }
-    let ct_len = payload.len() - 32;
+    let ct_len = payload.len() - 16;
     let ciphertext = &payload[0..ct_len];
-    let provided_tag = &payload[ct_len..];
+    let mut tag = [0u8; 16];
+    tag.copy_from_slice(&payload[ct_len..]);
 
     let (key, nonce) = normalize_key_nonce(key_str, nonce_str);
-    let expected_tag = compute_aead_tag(&key, &nonce, aad, ciphertext);
-
-    if !constant_time_eq(provided_tag, &expected_tag) {
-        return Err(
-            "CryptoError: AEAD authentication tag mismatch (tampered ciphertext or wrong key/AAD)"
-                .to_string(),
-        );
-    }
-
-    Ok(chacha20_xor(&key, 1, &nonce, ciphertext))
+    chacha20_poly1305_decrypt(&key, &nonce, ciphertext, aad, &tag)
 }
 
 /// Fills `byte_len` bytes from the operating system's CSPRNG
@@ -816,4 +997,79 @@ pub fn register_crypto_module(globals: &mut HashMap<String, Value>) {
     );
 
     globals.insert("Crypto".to_string(), Value::map(crypto_module));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{:02x}", b)).collect()
+    }
+
+    /// RFC 8439 Appendix A.5 AEAD test vector.
+    #[test]
+    fn rfc8439_a5_chacha20_poly1305_vector() {
+        let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+        let aad = unhex("50515253c0c1c2c3c4c5c6c7");
+        let key_vec = unhex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
+        let nonce_vec = unhex("070000004041424344454647");
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&key_vec);
+        let mut nonce = [0u8; 12];
+        nonce.copy_from_slice(&nonce_vec);
+
+        let (ciphertext, tag) = chacha20_poly1305_encrypt(&key, &nonce, plaintext, &aad);
+        assert_eq!(
+            hex(&ciphertext),
+            "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"
+        );
+        assert_eq!(hex(&tag), "1ae10b594f09e26a7e902ecbd0600691");
+
+        let decrypted = chacha20_poly1305_decrypt(&key, &nonce, &ciphertext, &aad, &tag).unwrap();
+        assert_eq!(decrypted, plaintext);
+
+        // Wrong AAD must fail authentication.
+        assert!(chacha20_poly1305_decrypt(&key, &nonce, &ciphertext, b"wrong", &tag).is_err());
+    }
+
+    /// RFC 8439 §2.5.2 Poly1305 one-time-auth example.
+    #[test]
+    fn rfc8439_poly1305_example() {
+        let key_vec = unhex("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b");
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&key_vec);
+        let tag = poly1305_mac(&key, b"Cryptographic Forum Research Group");
+        assert_eq!(hex(&tag), "a8061dc1305136c6c22b8baf0c0127a9");
+    }
+
+    #[test]
+    fn aead_string_api_roundtrip_and_tamper() {
+        let token = encrypt_aead("key-material", "unique-nonce-1", b"hello aether", b"hdr");
+        // base64(ciphertext || 16-byte tag)
+        assert_eq!(
+            base64_decode(&token).unwrap().len(),
+            b"hello aether".len() + 16
+        );
+        assert_eq!(
+            decrypt_aead("key-material", "unique-nonce-1", &token, b"hdr").unwrap(),
+            b"hello aether"
+        );
+        // Wrong key, nonce, or AAD all fail.
+        assert!(decrypt_aead("other-key", "unique-nonce-1", &token, b"hdr").is_err());
+        assert!(decrypt_aead("key-material", "unique-nonce-2", &token, b"hdr").is_err());
+        assert!(decrypt_aead("key-material", "unique-nonce-1", &token, b"bad").is_err());
+        // Empty plaintext / empty AAD roundtrip.
+        let empty = encrypt_aead("k", "n", b"", b"");
+        assert_eq!(decrypt_aead("k", "n", &empty, b"").unwrap(), b"");
+        // Truncated payload fails cleanly.
+        assert!(decrypt_aead("k", "n", &base64_encode(b"short"), b"").is_err());
+    }
 }
