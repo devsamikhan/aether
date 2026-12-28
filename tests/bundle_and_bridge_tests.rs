@@ -172,6 +172,39 @@ fn test_scaffold_frontend_templates() {
     }
 }
 
+/// Build the desktop (.exe) bundle into a scratch directory and verify it.
+///
+/// The generated executable is gitignored (`*.exe`), so it is never present
+/// in a fresh checkout or CI workspace; asserting that a committed copy
+/// exists can only pass on the machine that originally built it. Building
+/// it here verifies the real bundling path on every platform instead.
+fn assert_desktop_bundle(frontend_dir: &str, scratch_dir: &str, exe_name: &str, app_name: &str) {
+    let out_dir = PathBuf::from(scratch_dir);
+    let _ = fs::remove_dir_all(&out_dir);
+    fs::create_dir_all(&out_dir).unwrap();
+    let exe = out_dir.join(exe_name);
+
+    let mut config = ShellConfig::new(PathBuf::from(frontend_dir), exe.clone());
+    config.target = "desktop".to_string();
+    config.app_name = app_name.to_string();
+    let bundler = ShellBundler::new(config);
+    let res = bundler.bundle_desktop();
+    assert!(
+        res.is_ok(),
+        "Desktop bundle for {} should succeed: {:?}",
+        app_name,
+        res.err()
+    );
+    assert!(exe.exists(), "{} must be generated", exe_name);
+    assert!(
+        fs::metadata(&exe).unwrap().len() > 0,
+        "{} must not be empty",
+        exe_name
+    );
+
+    let _ = fs::remove_dir_all(&out_dir);
+}
+
 #[test]
 fn test_flagship_07_execution_and_artifacts() {
     let script_path = std::path::Path::new("flagship_projects/07_aether_omni_react_app/main.ae");
@@ -183,8 +216,12 @@ fn test_flagship_07_execution_and_artifacts() {
     let apk = std::path::Path::new("flagship_projects/07_aether_omni_react_app/AetherOmni.apk");
     assert!(apk.exists(), "AetherOmni.apk must exist");
 
-    let exe = std::path::Path::new("flagship_projects/07_aether_omni_react_app/AetherOmni.exe");
-    assert!(exe.exists(), "AetherOmni.exe must exist");
+    assert_desktop_bundle(
+        "flagship_projects/07_aether_omni_react_app/frontend",
+        "target/test_flagship_07_desktop",
+        "AetherOmni.exe",
+        "AetherOmni",
+    );
 
     let html = std::path::Path::new("flagship_projects/07_aether_omni_react_app/AetherOmni.html");
     assert!(html.exists(), "AetherOmni.html must exist");
@@ -201,8 +238,12 @@ fn test_flagship_08_chronopulse_alarm_execution_and_artifacts() {
     let apk = std::path::Path::new("flagship_projects/08_aether_chronopulse_alarm/ChronoPulse.apk");
     assert!(apk.exists(), "ChronoPulse.apk must exist");
 
-    let exe = std::path::Path::new("flagship_projects/08_aether_chronopulse_alarm/ChronoPulse.exe");
-    assert!(exe.exists(), "ChronoPulse.exe must exist");
+    assert_desktop_bundle(
+        "flagship_projects/08_aether_chronopulse_alarm/frontend",
+        "target/test_flagship_08_desktop",
+        "ChronoPulse.exe",
+        "ChronoPulse",
+    );
 
     let html =
         std::path::Path::new("flagship_projects/08_aether_chronopulse_alarm/ChronoPulse.html");
@@ -248,13 +289,35 @@ fn test_live_hotreload_server_and_bridge() {
 #[test]
 fn test_adb_deployer_device_discovery() {
     use aether::codegen::adb_deployer::AdbDeployer;
-    let devices = AdbDeployer::list_devices();
-    assert!(
-        devices.is_ok(),
-        "AdbDeployer::list_devices() must run without error"
-    );
-    let list = devices.unwrap();
-    println!("Found {} connected ADB device(s): {:?}", list.len(), list);
+
+    // Parsing must work everywhere, including machines/CI runners without
+    // Android SDK Platform-Tools installed.
+    let sample = "List of devices attached\n\
+                  * daemon not running; starting now at tcp:5037\n\
+                  * daemon started successfully\n\
+                  emulator-5554\tdevice product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a\n\
+                  R5CX123ABC\tunauthorized\n";
+    let parsed = AdbDeployer::parse_devices(sample);
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].id, "emulator-5554");
+    assert_eq!(parsed[0].status, "device");
+    assert_eq!(parsed[0].model, "sdk gphone64 arm64");
+    assert_eq!(parsed[0].product, "sdk_gphone64_arm64");
+    assert_eq!(parsed[1].id, "R5CX123ABC");
+    assert_eq!(parsed[1].status, "unauthorized");
+    assert!(AdbDeployer::parse_devices("List of devices attached\n").is_empty());
+
+    // Live discovery depends on `adb` being installed, which is an
+    // environment property, not a code property: accept either a device
+    // list or a clear error naming adb.
+    match AdbDeployer::list_devices() {
+        Ok(list) => println!("Found {} connected ADB device(s): {:?}", list.len(), list),
+        Err(e) => assert!(
+            e.to_lowercase().contains("adb"),
+            "list_devices error must explain the adb problem, got: {}",
+            e
+        ),
+    }
 }
 
 #[test]

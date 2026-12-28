@@ -905,15 +905,24 @@ struct ParsedUrl {
     path: String,
 }
 
+// `ring` is kept deliberately: it avoids the native aws-lc-rs build
+// dependency on every CI platform. rustls deprecates its provider only
+// because ring has no post-quantum key exchange; migrating providers
+// is a separate decision, so allow that one deprecation here.
+#[allow(deprecated)]
 fn get_tls_client_config() -> Arc<rustls::ClientConfig> {
     static TLS_CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
     TLS_CONFIG
         .get_or_init(|| {
             let mut root_store = rustls::RootCertStore::empty();
             root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            let config = rustls::ClientConfig::builder()
-                .with_root_certificates(root_store)
-                .with_no_client_auth();
+            let config = rustls::ClientConfig::builder_with_provider(
+                rustls::crypto::ring::default_provider().into(),
+            )
+            .with_safe_default_protocol_versions()
+            .expect("ring provider supports the default TLS protocol versions")
+            .with_root_certificates(root_store)
+            .with_no_client_auth();
             Arc::new(config)
         })
         .clone()

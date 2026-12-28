@@ -887,33 +887,33 @@ pub fn load_safetensors_file(path: &str) -> Result<HashMap<String, TensorData>, 
         let mut floats = Vec::new();
         match entry.dtype.as_str() {
             "F64" => {
-                for ch in slice.chunks_exact(8) {
-                    floats.push(f64::from_le_bytes(ch.try_into().unwrap()));
+                for ch in slice.as_chunks::<8>().0 {
+                    floats.push(f64::from_le_bytes(*ch));
                 }
             }
             "F32" => {
-                for ch in slice.chunks_exact(4) {
-                    floats.push(f32::from_le_bytes(ch.try_into().unwrap()) as f64);
+                for ch in slice.as_chunks::<4>().0 {
+                    floats.push(f32::from_le_bytes(*ch) as f64);
                 }
             }
             "F16" => {
-                for ch in slice.chunks_exact(2) {
-                    floats.push(f16_to_f64(u16::from_le_bytes(ch.try_into().unwrap())));
+                for ch in slice.as_chunks::<2>().0 {
+                    floats.push(f16_to_f64(u16::from_le_bytes(*ch)));
                 }
             }
             "BF16" => {
-                for ch in slice.chunks_exact(2) {
-                    floats.push(bf16_to_f64(u16::from_le_bytes(ch.try_into().unwrap())));
+                for ch in slice.as_chunks::<2>().0 {
+                    floats.push(bf16_to_f64(u16::from_le_bytes(*ch)));
                 }
             }
             "I64" => {
-                for ch in slice.chunks_exact(8) {
-                    floats.push(i64::from_le_bytes(ch.try_into().unwrap()) as f64);
+                for ch in slice.as_chunks::<8>().0 {
+                    floats.push(i64::from_le_bytes(*ch) as f64);
                 }
             }
             "I32" => {
-                for ch in slice.chunks_exact(4) {
-                    floats.push(i32::from_le_bytes(ch.try_into().unwrap()) as f64);
+                for ch in slice.as_chunks::<4>().0 {
+                    floats.push(i32::from_le_bytes(*ch) as f64);
                 }
             }
             other => {

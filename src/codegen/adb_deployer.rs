@@ -41,6 +41,14 @@ impl AdbDeployer {
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
+        Ok(Self::parse_devices(&stdout))
+    }
+
+    /// Parse the output of `adb devices -l` into connected devices.
+    ///
+    /// Kept separate from [`Self::list_devices`] so the parsing can be
+    /// tested on machines without Android SDK Platform-Tools installed.
+    pub fn parse_devices(stdout: &str) -> Vec<AdbDevice> {
         let mut devices = Vec::new();
 
         for line in stdout.lines() {
@@ -74,7 +82,7 @@ impl AdbDeployer {
             }
         }
 
-        Ok(devices)
+        devices
     }
 
     /// Select an active device or automatically choose the default if only one device is connected

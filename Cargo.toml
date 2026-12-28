@@ -32,15 +32,7 @@ bytemuck = { version = "1.21", features = ["derive"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1.0"
 
-# For CRDT library
-hashbrown = "0.14"
 parking_lot = "0.12"
-
-# For benchmarks
-criterion = "0.5"
-
-# For colored output
-colored = "2.1"
 
 # For file operations
 walkdir = "2.4"
@@ -55,6 +47,7 @@ cranelift-native = "0.135"
 target-lexicon = "0.13"
 
 [dev-dependencies]
+criterion = "0.5"
 tempfile = "3.8"
 assert_cmd = "2.0"
 predicates = "3.0"
