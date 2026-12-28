@@ -244,6 +244,15 @@ impl AetherLanguageServer {
                 Asserts constraints that must hold upon function return."
                     .to_string(),
             ),
+            "Proof" => Some(
+                "### AETHER Formal Verification & Lean 4 Proof Engine\n\
+                Mathematically proves `intent` contracts via symbolic execution and the Lean 4 theorem prover kernel:\n\
+                * `Proof.verify(source)`: Runs built-in symbolic contract verifier\n\
+                * `Proof.to_lean(source)`: Transpiles AETHER `intent` contracts into zero-`sorry` Lean 4 theorems\n\
+                * `Proof.verify_lean(source, emit_path?)`: Proves contracts with the real `lean` kernel and returns a SHA-256 certificate\n\
+                * `Proof.lean_available()`: Checks whether the Lean 4 kernel is installed"
+                    .to_string(),
+            ),
             "M3" => Some(
                 "### Google Material 3 UI Engine\n\
                 Generates dynamic color harmonies, surface elevations, and responsive card widgets."

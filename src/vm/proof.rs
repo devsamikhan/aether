@@ -593,6 +593,85 @@ pub fn register_proof_module(globals: &mut HashMap<String, Value>) {
         }),
     );
 
+    // 2. Proof.lean_available() -> Bool
+    mod_map.insert(
+        "lean_available".to_string(),
+        Value::Native("Proof.lean_available".into(), |_args| {
+            Ok(Value::Bool(
+                crate::vm::lean_bridge::find_lean_binary().is_some(),
+            ))
+        }),
+    );
+
+    // 3. Proof.to_lean(source_code) -> String (generated Lean 4 module)
+    mod_map.insert(
+        "to_lean".to_string(),
+        Value::Native("Proof.to_lean".into(), |args| {
+            if args.is_empty() {
+                return Err("Proof.to_lean(source) requires an AETHER source string".into());
+            }
+            let src = args[0].to_string();
+            let transpiled = crate::vm::lean_bridge::transpile_source_to_lean(&src)?;
+            Ok(Value::string(transpiled.lean_code))
+        }),
+    );
+
+    // 4. Proof.verify_lean(source_code, emit_path?) -> Map
+    mod_map.insert(
+        "verify_lean".to_string(),
+        Value::Native("Proof.verify_lean".into(), |args| {
+            if args.is_empty() {
+                return Err(
+                    "Proof.verify_lean(source, emit_path?) requires an AETHER source string".into(),
+                );
+            }
+            let src = args[0].to_string();
+            let emit_path = if args.len() > 1 && !matches!(args[1], Value::Nil) {
+                Some(std::path::PathBuf::from(args[1].to_string()))
+            } else {
+                None
+            };
+            let report =
+                crate::vm::lean_bridge::verify_source_with_lean(&src, emit_path.as_deref())?;
+            let mut map = HashMap::new();
+            map.insert("verified".to_string(), Value::Bool(report.verified));
+            map.insert(
+                "lean_available".to_string(),
+                Value::Bool(report.lean_available),
+            );
+            map.insert(
+                "lean_version".to_string(),
+                Value::string(report.lean_version),
+            );
+            map.insert(
+                "theorems_proved".to_string(),
+                Value::Int(report.theorems_proved as i64),
+            );
+            map.insert(
+                "elapsed_ms".to_string(),
+                Value::Int(report.duration_ms as i64),
+            );
+            map.insert(
+                "certificate_sha256".to_string(),
+                Value::string(report.certificate_sha256),
+            );
+            map.insert("lean_source".to_string(), Value::string(report.lean_code));
+            map.insert("stdout".to_string(), Value::string(report.stdout));
+            map.insert("stderr".to_string(), Value::string(report.stderr));
+            map.insert(
+                "theorems".to_string(),
+                Value::array(
+                    report
+                        .theorems
+                        .into_iter()
+                        .map(|t| Value::string(t.theorem_name))
+                        .collect(),
+                ),
+            );
+            Ok(Value::map(map))
+        }),
+    );
+
     let val = Value::map(mod_map);
     globals.insert("__native_proof".to_string(), val.clone());
     globals.insert("proof".to_string(), val.clone());

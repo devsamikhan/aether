@@ -216,7 +216,7 @@ pub fn run_replay(file: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn run_verify(file: &str) -> Result<(), String> {
+pub fn run_verify(file: &str, use_lean: bool, emit_lean: Option<&str>) -> Result<(), String> {
     let source = std::fs::read_to_string(file)
         .map_err(|e| format!("Failed to read file '{}': {}", file, e))?;
     println!("=== AETHER Formal Verification & Symbolic Prover ===");
@@ -239,13 +239,20 @@ pub fn run_verify(file: &str) -> Result<(), String> {
             );
         } else {
             all_pass = false;
-            println!(
-                "  [FAILED] Function '{}' verification failed!",
-                r.function_name
-            );
-            println!("    Diagnostic: {}", r.diagnostic);
-            if let Some(ce) = &r.counter_example {
-                println!("    Counter-Example Input: {:?}", ce);
+            if use_lean || emit_lean.is_some() {
+                println!(
+                    "  [SYMBOLIC INCONCLUSIVE] Function '{}' deferred to Lean 4 kernel ({})",
+                    r.function_name, r.diagnostic
+                );
+            } else {
+                println!(
+                    "  [FAILED] Function '{}' verification failed!",
+                    r.function_name
+                );
+                println!("    Diagnostic: {}", r.diagnostic);
+                if let Some(ce) = &r.counter_example {
+                    println!("    Counter-Example Input: {:?}", ce);
+                }
             }
         }
         for v in &r.vulnerabilities {
@@ -253,12 +260,40 @@ pub fn run_verify(file: &str) -> Result<(), String> {
         }
     }
 
-    if all_pass {
-        println!("\nVerification Result: ALL CONTRACTS PROVED SOUND");
-        Ok(())
-    } else {
-        Err("Formal contract verification failed".to_string())
+    if use_lean || emit_lean.is_some() {
+        println!("\n=== Lean 4 Mathematical Kernel Verification ===");
+        let emit_path = emit_lean.map(Path::new);
+        let lean_report = aether::vm::lean_bridge::verify_source_with_lean(&source, emit_path)?;
+        println!("  Lean 4 Kernel : {}", lean_report.lean_version);
+        println!("  Theorems      : {}", lean_report.theorems_proved);
+        println!("  Elapsed       : {} ms", lean_report.duration_ms);
+        if let Some(p) = emit_path {
+            println!("  Emitted Proof : {}", p.display());
+        }
+        if lean_report.verified {
+            println!(
+                "  Certificate   : sha256:{}",
+                lean_report.certificate_sha256
+            );
+            println!("\nVerification Result: MATHEMATICALLY APPROVED BY LEAN 4 KERNEL");
+            return Ok(());
+        } else {
+            if !lean_report.stdout.trim().is_empty() {
+                eprintln!("\n--- Lean 4 stdout ---\n{}", lean_report.stdout.trim());
+            }
+            if !lean_report.stderr.trim().is_empty() {
+                eprintln!("\n--- Lean 4 stderr ---\n{}", lean_report.stderr.trim());
+            }
+            return Err("Lean 4 mathematical verification failed — code rejected".to_string());
+        }
     }
+
+    if !all_pass {
+        return Err("Formal symbolic contract verification failed".to_string());
+    }
+
+    println!("\nVerification Result: ALL CONTRACTS PROVED SOUND");
+    Ok(())
 }
 
 pub fn run_check(file: &str) -> Result<(), String> {
@@ -371,15 +406,30 @@ pub fn run_disasm(file: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn run_build(
-    source: Option<&str>,
-    out: Option<&str>,
-    target: Option<&str>,
-    name: Option<&str>,
-    package: Option<&str>,
-    release: bool,
-    assets: &[String],
-) -> Result<(), String> {
+pub struct BuildOptions<'a> {
+    pub source: Option<&'a str>,
+    pub out: Option<&'a str>,
+    pub target: Option<&'a str>,
+    pub name: Option<&'a str>,
+    pub package: Option<&'a str>,
+    pub release: bool,
+    pub assets: &'a [String],
+    pub verified: bool,
+    pub use_lean: bool,
+}
+
+pub fn run_build(opts: BuildOptions<'_>) -> Result<(), String> {
+    let BuildOptions {
+        source,
+        out,
+        target,
+        name,
+        package,
+        release,
+        assets,
+        verified,
+        use_lean,
+    } = opts;
     let src_path = match source {
         Some(s) => PathBuf::from(s),
         None => {
@@ -387,10 +437,53 @@ pub fn run_build(
             if default_main.is_file() {
                 default_main
             } else {
-                return Err("Usage: aether build <script.ae> [-o <out>] [--target web|apk|android-project|exe] [--release]".to_string());
+                return Err("Usage: aether build <script.ae> [-o <out>] [--target web|apk|android-project|exe] [--release] [--verified] [--lean]".to_string());
             }
         }
     };
+
+    let mut effective_assets: Vec<String> = assets.to_vec();
+    let mut temp_cert_path: Option<PathBuf> = None;
+
+    if verified || use_lean {
+        let src_str = src_path.to_string_lossy().to_string();
+        let enforce_lean = use_lean || aether::vm::lean_bridge::find_lean_binary().is_some();
+        println!("=== AETHER Proof-Carrying Build Gate ===");
+        run_verify(&src_str, enforce_lean, None)?;
+
+        let source_code = std::fs::read_to_string(&src_path)
+            .map_err(|e| format!("Failed to read '{}': {}", src_path.display(), e))?;
+        let cert_json = if enforce_lean {
+            let lr = aether::vm::lean_bridge::verify_source_with_lean(&source_code, None)?;
+            if !lr.verified {
+                return Err("Build aborted: Lean 4 kernel rejected the proof".to_string());
+            }
+            let theorems_json: Vec<String> = lr
+                .theorems
+                .iter()
+                .map(|t| format!("\"{}\"", t.theorem_name.replace('"', "\\\"")))
+                .collect();
+            format!(
+                "{{\n  \"verified\": true,\n  \"engine\": \"lean4\",\n  \"lean_version\": \"{}\",\n  \"theorems_proved\": {},\n  \"theorems\": [{}],\n  \"certificate_sha256\": \"{}\"\n}}\n",
+                lr.lean_version.replace('"', "\\\""),
+                lr.theorems_proved,
+                theorems_json.join(", "),
+                lr.certificate_sha256
+            )
+        } else {
+            format!(
+                "{{\n  \"verified\": true,\n  \"engine\": \"symbolic\",\n  \"source_bytes\": {}\n}}\n",
+                source_code.len()
+            )
+        };
+
+        let cert_file = std::env::temp_dir().join("proof_certificate.json");
+        std::fs::write(&cert_file, &cert_json)
+            .map_err(|e| format!("Failed to write proof certificate: {}", e))?;
+        effective_assets.push(cert_file.to_string_lossy().to_string());
+        temp_cert_path = Some(cert_file);
+    }
+
     let output_path = out.map(PathBuf::from);
     let target_lower = target.map(str::to_lowercase);
 
@@ -412,7 +505,11 @@ pub fn run_build(
         });
         let out_html = output_path.unwrap_or_else(|| src_path.with_extension("html"));
         let builder = aether::codegen::web_builder::WebBuilder::new(&app);
-        return builder.build_web_app(&src_path, &out_html);
+        let res = builder.build_web_app(&src_path, &out_html);
+        if let Some(p) = temp_cert_path {
+            let _ = std::fs::remove_file(p);
+        }
+        return res;
     }
 
     let is_android_project = target_lower.as_deref() == Some("android-project");
@@ -433,13 +530,17 @@ pub fn run_build(
             config.app_name = app_name.to_string();
         }
         let builder = aether::codegen::apk_builder::ApkBuilder::new(config);
-        return if is_android_project {
+        let res = if is_android_project {
             let out_dir = output_path.unwrap_or_else(|| src_path.with_extension("android"));
             builder.export_android_project(&src_path, &out_dir)
         } else {
             let out_apk = output_path.unwrap_or_else(|| src_path.with_extension("apk"));
             builder.build_apk(&src_path, &out_apk)
         };
+        if let Some(p) = temp_cert_path {
+            let _ = std::fs::remove_file(p);
+        }
+        return res;
     }
 
     let out_exe = output_path.unwrap_or_else(|| {
@@ -450,7 +551,11 @@ pub fn run_build(
         }
     });
     let builder = aether::codegen::aot_builder::AotBuilder::new(release);
-    builder.build_executable_with_assets(&src_path, &out_exe, assets)
+    let res = builder.build_executable_with_assets(&src_path, &out_exe, &effective_assets);
+    if let Some(p) = temp_cert_path {
+        let _ = std::fs::remove_file(p);
+    }
+    res
 }
 
 pub fn run_compile(script: &str, out: Option<&str>) -> Result<(), String> {

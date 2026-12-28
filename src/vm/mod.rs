@@ -16,6 +16,7 @@ pub mod graph;
 pub mod hotreload;
 pub mod interner;
 pub mod interpreter;
+pub mod lean_bridge;
 pub mod llm;
 pub mod ml;
 pub mod net;

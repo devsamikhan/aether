@@ -48,9 +48,17 @@ enum Commands {
         #[arg(long)]
         all: bool,
     },
-    /// Formally verify intent contracts with the symbolic prover
+    /// Formally verify intent contracts with the symbolic prover and optional Lean 4 kernel
     #[command(visible_alias = "prove")]
-    Verify { file: String },
+    Verify {
+        file: String,
+        /// Prove all intent contracts using the real Lean 4 theorem prover kernel
+        #[arg(long)]
+        lean: bool,
+        /// Emit the transpiled Lean 4 proof file to disk (implies --lean)
+        #[arg(long = "emit-lean", value_name = "PATH")]
+        emit_lean: Option<String>,
+    },
     /// Run static type checking, linting, and security scanning
     #[command(visible_alias = "audit")]
     Check { file: String },
@@ -94,6 +102,12 @@ enum Commands {
         /// Additional asset file(s) to embed inside the standalone binary (repeatable)
         #[arg(long = "asset")]
         assets: Vec<String>,
+        /// Require formal mathematical verification before finalizing the build (embeds proof_certificate.json)
+        #[arg(long)]
+        verified: bool,
+        /// Enforce Lean 4 kernel mathematical proof gate before finalizing the build
+        #[arg(long)]
+        lean: bool,
     },
     /// Compile an `.ae` script into a native AOT object file (`.obj` / `.o`)
     #[command(visible_alias = "aot")]
@@ -356,7 +370,11 @@ fn dispatch(cmd: Commands) -> Result<(), String> {
             aether::vm::hotreload::run_live_watcher(&file, interval_ms)
         }
         Commands::Test { target, all } => test_runner::run_test_command(target.as_deref(), all),
-        Commands::Verify { file } => commands::run_verify(&file),
+        Commands::Verify {
+            file,
+            lean,
+            emit_lean,
+        } => commands::run_verify(&file, lean, emit_lean.as_deref()),
         Commands::Check { file } => commands::run_check(&file),
         Commands::Lint { file } => commands::run_lint(&file),
         Commands::Fmt { file, write } => commands::run_fmt(&file, write),
@@ -378,15 +396,19 @@ fn dispatch(cmd: Commands) -> Result<(), String> {
             release,
             standalone: _,
             assets,
-        } => commands::run_build(
-            source.as_deref(),
-            out.as_deref(),
-            target.as_deref(),
-            name.as_deref(),
-            package.as_deref(),
+            verified,
+            lean,
+        } => commands::run_build(commands::BuildOptions {
+            source: source.as_deref(),
+            out: out.as_deref(),
+            target: target.as_deref(),
+            name: name.as_deref(),
+            package: package.as_deref(),
             release,
-            &assets,
-        ),
+            assets: &assets,
+            verified,
+            use_lean: lean,
+        }),
         Commands::Compile { file, out } => commands::run_compile(&file, out.as_deref()),
         Commands::Wasm { file, out } => commands::run_wasm(&file, out.as_deref()),
         Commands::Edge {

@@ -1,0 +1,67 @@
+// ==============================================================================
+// Example 51: AETHER -> Lean 4 Mathematical Approval & Proof-Carrying Gate
+// Every safety-critical `intent` contract is transpiled to zero-`sorry` Lean 4
+// and machine-checked by the real Lean 4 theorem prover kernel before release.
+// ==============================================================================
+
+print("=== AETHER x Lean 4 Mathematical Approval Gate ===")
+
+let contracts_source = "
+intent safe_transfer(balance: Int, amount: Int) -> Int:
+    require balance >= 0
+    require amount > 0
+    require amount <= balance
+    ensure result >= 0
+    ensure result == balance - amount
+    return balance - amount
+
+intent safe_dosage_mg(raw_mg: Int) -> Int:
+    require raw_mg >= 0
+    ensure result >= 10
+    ensure result <= 500
+    if raw_mg < 10:
+        return 10
+    if raw_mg > 500:
+        return 500
+    return raw_mg
+
+intent triage_level(score: Int) -> Int:
+    require score >= 0
+    require score <= 100
+    ensure result >= 0
+    ensure result <= 2
+    if score >= 70:
+        return 2
+    if score >= 40:
+        return 1
+    return 0
+"
+
+print("1. Transpiling AETHER intent contracts to Core Lean 4...")
+let lean_code = Proof.to_lean(contracts_source)
+print(lean_code)
+
+if Proof.lean_available():
+    print("2. Invoking real Lean 4 Kernel...")
+    let report = Proof.verify_lean(contracts_source)
+    print("   Lean Kernel   :", report["lean_version"])
+    print("   Verified      :", report["verified"])
+    print("   Theorems      :", report["theorems_proved"])
+    print("   Elapsed (ms)  :", report["elapsed_ms"])
+    print("   Certificate   : sha256:" + report["certificate_sha256"])
+    assert(report["verified"] == true, "All valid contracts must be approved by Lean 4")
+
+    print("\n3. Testing rejection of a mathematically broken contract...")
+    let buggy_source = "
+intent buggy_transfer(balance: Int, amount: Int) -> Int:
+    require balance >= 0
+    require amount > 0
+    ensure result >= 0
+    return balance - amount
+"
+    let bad = Proof.verify_lean(buggy_source)
+    print("   Buggy Contract Verified?:", bad["verified"], "(correctly REJECTED by Lean 4!)")
+    assert(bad["verified"] == false, "Buggy contract must be rejected by Lean 4")
+    print("\nALL MATHEMATICAL GATES PASSED!")
+else:
+    print("Lean 4 binary not found on this machine; transpilation verified.")
