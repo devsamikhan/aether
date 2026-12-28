@@ -1,3 +1,5 @@
+> **⚠️ SUPERSEDED — do not post as-is.** This launch kit was written for a "2.0.0" release that never existed as a Cargo release (current version: **1.1.0**) and contains withdrawn claims ("zero third-party crates", performance comparisons). Rewrite against the README/CHANGELOG before any public use.
+
 # 🚀 AETHER 2.0 — Official Launch Kit & Public Release Playbook
 
 This document contains the complete distribution strategy, community announcements, social copy, and technical launch manifest for introducing **AETHER 2.0** to the global developer community.

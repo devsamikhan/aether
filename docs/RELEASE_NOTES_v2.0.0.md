@@ -1,19 +1,24 @@
-# 🚀 AETHER 2.0.0 Release Notes — The Performance Champion
+# AETHER Release Notes (superseded version labels — current release: v1.1.0)
 
-We are thrilled to announce the official release of **AETHER 2.0.0 (LTS)**!
+> **Correction:** there was never a 2.0.0/LTS Cargo release. The current version is **1.1.0** (`Cargo.toml` is the version of record); this file's name is retained only so existing links keep working. See `../CHANGELOG.md` and `../RELEASE_NOTES.md`.
 
-AETHER 2.0 is an ultra-fast, zero-dependency systems programming language built in pure Rust. It combines the developer joy, simplicity, and elegance of Python with execution speeds that outperform modern C++ (`-O3`) in high-concurrency fiber dispatch and SIMD vector math.
+AETHER is a programming language implemented in Rust that combines Python-like ease, a built-in AI stack, single-binary packaging, and verifiable agent security (AgentGuard, flight recorder, SARIF taint analysis).
 
 ---
 
-## 🏆 Key Breakthroughs in Version 2.0.0
+## Key Features
 
-### 1. Empirical Speed: Outperforming C++ (-O3)
-* **1,000,000 Concurrent Fibers:** Completed in **825.5 ms** vs C++ **1690.3 ms** (**2.0x faster than C++**, **33.2x faster than Python**).
-* **10,000,000 Floats SIMD FMA:** Completed in **54.4 ms** (micro-kernel: **26.4 ms**) vs C++ **113.4 ms** (**2.1x faster than C++**, **33.8x faster than Python**).
-* **500,000 Memory Churn Allocs:** Completed in **499.4 ms** with zero garbage collector pauses.
+### 1. Performance (corrected)
 
-### 2. 100+ Enterprise Production Projects Suite
+An earlier version of these notes claimed AETHER outperformed C++ `-O3`
+(2.0–2.1x) and Python (33x). **Those claims are withdrawn**: the workloads
+were not equivalent (one producer fiber vs an OS-thread/semaphore loop;
+native parallel Rust kernel vs single-threaded scalar C++; Python extrapolated
+from 1M of 10M elements). Native Rust kernels are fast; general VM code is
+comparable to or slower than CPython. See the README "Performance" section
+for the full explanation and benchmark methodology.
+
+### 2. 100+ Example Projects Suite
 * Exactly 100 runnable, fully asserted applications in `100+ Projects/` covering 10 domains:
   * Quantum Computing (10 projects)
   * Multiverse Branching (10 projects)
@@ -25,7 +30,7 @@ AETHER 2.0 is an ultra-fast, zero-dependency systems programming language built 
   * Web & API Microservices (10 projects)
   * Developer Toolchain (10 projects)
   * Science & Physics Simulators (10 projects)
-* **100% Pass Rate (100 / 100)** executed in **1.41 seconds**.
+* Run the suite locally with `python "100+ Projects/run_projects.py"`; timings vary by machine.
 
 ### 3. Python-Grade Documentation Portal
 * Live interactive web application at [`https://devsamikhan.github.io/aether/docs/`](https://devsamikhan.github.io/aether/docs/).

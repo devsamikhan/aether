@@ -1,6 +1,6 @@
 # 📖 The AETHER Programming Language
 ## *The Definitive Guide to Intent-Driven, Post-Quantum & Cognitive Systems*
-### Official Documentation — Version 2.0.0 (Production Release)
+### Official Documentation — Version 1.1.0
 
 ---
 
