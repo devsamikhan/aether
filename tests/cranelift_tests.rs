@@ -136,3 +136,64 @@ arr[0] + arr[1] + arr[2] + arr[3]
     let res = compiler.compile_and_run(&prog).expect("Execution failed");
     assert_eq!(res, 1000);
 }
+
+#[test]
+fn test_cranelift_jit_fib_example_string_concat_and_clock() {
+    // Regression test for the garbled `--jit` fib example: string
+    // concatenation used to add a string pointer to an integer and print
+    // the resulting address, `str(n)` returned the integer itself, and
+    // `clock()` returned integer milliseconds instead of float seconds.
+    let code = r#"
+fn fib(n):
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+let target = 15
+println("Computing Fibonacci of", target, "recursively...")
+let t0 = clock()
+let result = fib(target)
+let duration = clock() - t0
+println("Result fib(" + str(target) + ") =", result)
+println("Time taken:", duration, "seconds")
+result
+"#;
+    let prog = parse(code).expect("Parse failed");
+    let mut compiler = CraneliftCompiler::new().expect("Compiler creation failed");
+    let res = compiler.compile_and_run(&prog).expect("Execution failed");
+    assert_eq!(res, 610);
+}
+
+#[test]
+fn test_cranelift_jit_string_concat_length_and_float_math() {
+    let code = r#"
+let greeting = "fib(" + str(25) + ") = " + str(75025)
+let x = 1.5
+let y = x * 2.0 + 0.5
+len(greeting) * 100 + int(y * 10.0)
+"#;
+    let prog = parse(code).expect("Parse failed");
+    let mut compiler = CraneliftCompiler::new().expect("Compiler creation failed");
+    let res = compiler.compile_and_run(&prog).expect("Execution failed");
+    // len("fib(25) = 75025") = 15, int(3.5 * 10.0) = 35
+    assert_eq!(res, 1535);
+}
+
+#[test]
+fn test_cranelift_jit_unsupported_construct_errors_for_vm_fallback() {
+    // Member calls are not JIT-compilable; they must error (so the CLI can
+    // fall back to the VM) instead of silently evaluating to 0.
+    let code = r#"
+let dot = Compute.dot_product([1.0, 2.0], [3.0, 4.0])
+dot
+"#;
+    let prog = parse(code).expect("Parse failed");
+    let mut compiler = CraneliftCompiler::new().expect("Compiler creation failed");
+    let err = compiler
+        .compile_and_run(&prog)
+        .expect_err("unsupported construct must not silently succeed");
+    assert!(
+        err.starts_with("JIT unsupported"),
+        "unexpected error: {err}"
+    );
+}
