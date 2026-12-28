@@ -234,3 +234,68 @@ fn test_cli_verify_lean_and_build_verified_gate() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn test_automatic_proof_guided_optimization_and_cache_and_speedup() {
+    if find_lean_binary().is_none() {
+        return;
+    }
+
+    // Notice the mathematically dead defensive branch `if balance < 0: return 0`
+    // (impossible because `require balance >= 0` is proved!) AND 2 `ensure` clauses.
+    let src = r#"
+intent fast_vault(balance: Int, amount: Int) -> Int:
+    require balance >= 0
+    require amount > 0
+    require amount <= balance
+    ensure result >= 0
+    ensure result == balance - amount
+    if balance < 0:
+        return 0
+    return balance - amount
+
+let total = 0
+let i = 0
+while i < 5000:
+    total = total + fast_vault(1000, 1)
+    i = i + 1
+total
+"#;
+
+    // 1. Strict verified execution runs Lean 4 proof automatically and strips ensure + dead branch!
+    let (val, ctx1, stats1) =
+        aether::vm::run_source_verified(src).expect("Verified execution should succeed");
+    assert_eq!(val.to_string(), "4995000");
+    assert!(ctx1.all_verified);
+    assert_eq!(ctx1.theorems_proved, 2);
+    assert_eq!(stats1.ensure_checks_eliminated, 2);
+    assert_eq!(stats1.proof_dead_branches_eliminated, 1);
+
+    // 2. Second run hits SHA-256 proof cache instantly (< 1 ms proof overhead!)
+    let (val2, ctx2, _stats2) =
+        aether::vm::run_source_verified(src).expect("Cached verified execution should succeed");
+    assert_eq!(val2.to_string(), "4995000");
+    assert!(
+        ctx2.cache_hit,
+        "Second compile should hit SHA-256 proof cache"
+    );
+    assert_eq!(ctx2.duration_ms, 0);
+
+    // 3. Proof.optimize_report confirms bytecode size shrank significantly
+    let report_script = format!(
+        "let rep = Proof.optimize_report({:?})\nassert(rep[\"verified\"] == true)\nassert(rep[\"ensure_checks_eliminated\"] == 2)\nassert(rep[\"dead_branches_eliminated\"] == 1)\nassert(rep[\"bytes_saved\"] > 0)\nrep[\"bytes_saved\"]",
+        src
+    );
+    let saved = aether::vm::run_source(&report_script).expect("Proof.optimize_report failed");
+    assert!(
+        saved.to_string().parse::<i64>().unwrap_or(0) > 0,
+        "Proof-guided optimization must shrink emitted bytecode"
+    );
+
+    // 4. Broken contract MUST be rejected in strict verified mode before running
+    let bad_run = aether::vm::run_source_verified(BROKEN_CONTRACT);
+    assert!(
+        bad_run.is_err(),
+        "Strict verified mode must reject mathematically broken contract before execution"
+    );
+}

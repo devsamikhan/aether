@@ -28,9 +28,17 @@ enum Commands {
         file: Option<String>,
         #[arg(long, alias = "native")]
         jit: bool,
+        /// Enforce Lean 4 mathematical proof gate before execution and print optimization stats
+        #[arg(long, alias = "strict-proof")]
+        verified: bool,
     },
     /// Execute an AETHER source file directly using Cranelift JIT
-    Jit { file: String },
+    Jit {
+        file: String,
+        /// Enforce Lean 4 mathematical proof gate before JIT compilation
+        #[arg(long, alias = "strict-proof")]
+        verified: bool,
+    },
     /// Start an interactive AETHER REPL session
     Repl,
     /// Run a script and launch the TimeTravel TUI debugger
@@ -334,7 +342,10 @@ pub fn run() -> Result<(), String> {
     // Direct script shorthand: `aether my_script.ae`
     if raw_args.len() >= 2 && is_script_path(&raw_args[1]) {
         let jit = raw_args.iter().any(|a| a == "--jit" || a == "--native");
-        return commands::run_script(Some(&raw_args[1]), jit);
+        let verified = raw_args
+            .iter()
+            .any(|a| a == "--verified" || a == "--strict-proof");
+        return commands::run_script(Some(&raw_args[1]), jit, verified);
     }
 
     if raw_args.len() <= 1 {
@@ -362,8 +373,12 @@ pub fn run() -> Result<(), String> {
 
 fn dispatch(cmd: Commands) -> Result<(), String> {
     match cmd {
-        Commands::Run { file, jit } => commands::run_script(file.as_deref(), jit),
-        Commands::Jit { file } => commands::run_jit(&file),
+        Commands::Run {
+            file,
+            jit,
+            verified,
+        } => commands::run_script(file.as_deref(), jit, verified),
+        Commands::Jit { file, verified } => commands::run_jit(&file, verified),
         Commands::Repl => commands::run_repl(),
         Commands::Replay { file } => commands::run_replay(&file),
         Commands::Hotreload { file, interval_ms } => {

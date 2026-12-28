@@ -6,6 +6,7 @@
 
 use super::bytecode::{Chunk, OpCode};
 use crate::syntax::ast::*;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct OptimizationStats {
@@ -13,6 +14,8 @@ pub struct OptimizationStats {
     pub dead_statements_removed: usize,
     pub dead_branches_eliminated: usize,
     pub peephole_optimizations: usize,
+    pub ensure_checks_eliminated: usize,
+    pub proof_dead_branches_eliminated: usize,
 }
 
 impl OptimizationStats {
@@ -21,13 +24,48 @@ impl OptimizationStats {
             + self.dead_statements_removed
             + self.dead_branches_eliminated
             + self.peephole_optimizations
+            + self.ensure_checks_eliminated
+            + self.proof_dead_branches_eliminated
     }
 }
 
 /// Runs multi-pass AST optimization (Constant Folding + Dead-Code Elimination)
 pub fn optimize_program(program: &Program) -> (Program, OptimizationStats) {
+    optimize_program_with_proofs(program, &HashSet::new())
+}
+
+/// Runs multi-pass AST optimization enhanced with Lean 4 Proof-Guided Optimization:
+/// for every `intent` function mathematically proved by the Lean 4 kernel, extracts
+/// `require` integer bounds to eliminate provably dead/unreachable branches at compile time
+/// and counts proved `ensure` checks eligible for zero-cost stripping in the bytecode compiler.
+pub fn optimize_program_with_proofs(
+    program: &Program,
+    proved_functions: &HashSet<String>,
+) -> (Program, OptimizationStats) {
     let mut stats = OptimizationStats::default();
-    let optimized_stmts = optimize_statement_list(&program.statements, &mut stats);
+    let mut optimized_stmts = optimize_statement_list(&program.statements, &mut stats);
+
+    if !proved_functions.is_empty() {
+        for stmt in &mut optimized_stmts {
+            if let Statement::IntentDef {
+                name,
+                require,
+                ensure,
+                body,
+                ..
+            } = stmt
+            {
+                if proved_functions.contains(name) {
+                    stats.ensure_checks_eliminated += ensure.len();
+                    let bounds = extract_require_bounds(require);
+                    if !bounds.is_empty() {
+                        *body = prune_dead_branches_with_bounds(body, &bounds, &mut stats);
+                    }
+                }
+            }
+        }
+    }
+
     (
         Program {
             statements: optimized_stmts,
@@ -35,6 +73,147 @@ pub fn optimize_program(program: &Program) -> (Program, OptimizationStats) {
         },
         stats,
     )
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct IntBounds {
+    min: Option<i64>,
+    max: Option<i64>,
+}
+
+impl IntBounds {
+    fn tighten_min(&mut self, v: i64) {
+        self.min = Some(match self.min {
+            Some(cur) => cur.max(v),
+            None => v,
+        });
+    }
+
+    fn tighten_max(&mut self, v: i64) {
+        self.max = Some(match self.max {
+            Some(cur) => cur.min(v),
+            None => v,
+        });
+    }
+}
+
+fn extract_require_bounds(requires: &[Expr]) -> HashMap<String, IntBounds> {
+    let mut map: HashMap<String, IntBounds> = HashMap::new();
+    for req in requires {
+        if let Expr::Binary(left, op, right, _) = req {
+            if let (Expr::Ident(var, _), Expr::Literal(Literal::Int(val), _)) =
+                (left.as_ref(), right.as_ref())
+            {
+                let b = map.entry(var.clone()).or_default();
+                match op {
+                    BinaryOp::GreaterEqual => b.tighten_min(*val),
+                    BinaryOp::Greater => b.tighten_min(val.saturating_add(1)),
+                    BinaryOp::LessEqual => b.tighten_max(*val),
+                    BinaryOp::Less => b.tighten_max(val.saturating_sub(1)),
+                    BinaryOp::Equal => {
+                        b.tighten_min(*val);
+                        b.tighten_max(*val);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    map
+}
+
+fn eval_cond_with_bounds(cond: &Expr, bounds: &HashMap<String, IntBounds>) -> Option<bool> {
+    if let Expr::Binary(left, op, right, _) = cond {
+        if let (Expr::Ident(var, _), Expr::Literal(Literal::Int(val), _)) =
+            (left.as_ref(), right.as_ref())
+        {
+            if let Some(b) = bounds.get(var) {
+                return match op {
+                    BinaryOp::Less => {
+                        if b.min.is_some_and(|mn| mn >= *val) {
+                            Some(false)
+                        } else if b.max.is_some_and(|mx| mx < *val) {
+                            Some(true)
+                        } else {
+                            None
+                        }
+                    }
+                    BinaryOp::LessEqual => {
+                        if b.min.is_some_and(|mn| mn > *val) {
+                            Some(false)
+                        } else if b.max.is_some_and(|mx| mx <= *val) {
+                            Some(true)
+                        } else {
+                            None
+                        }
+                    }
+                    BinaryOp::Greater => {
+                        if b.max.is_some_and(|mx| mx <= *val) {
+                            Some(false)
+                        } else if b.min.is_some_and(|mn| mn > *val) {
+                            Some(true)
+                        } else {
+                            None
+                        }
+                    }
+                    BinaryOp::GreaterEqual => {
+                        if b.max.is_some_and(|mx| mx < *val) {
+                            Some(false)
+                        } else if b.min.is_some_and(|mn| mn >= *val) {
+                            Some(true)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+            }
+        }
+    }
+    None
+}
+
+fn prune_dead_branches_with_bounds(
+    block: &Block,
+    bounds: &HashMap<String, IntBounds>,
+    stats: &mut OptimizationStats,
+) -> Block {
+    let mut new_stmts = Vec::with_capacity(block.statements.len());
+    for stmt in &block.statements {
+        match stmt {
+            Statement::Expr(Expr::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            }) => {
+                if let Some(known) = eval_cond_with_bounds(condition, bounds) {
+                    stats.proof_dead_branches_eliminated += 1;
+                    if known {
+                        let pruned = prune_dead_branches_with_bounds(then_branch, bounds, stats);
+                        new_stmts.extend(pruned.statements);
+                        if let Some(res) = pruned.result {
+                            new_stmts.push(Statement::Expr(*res));
+                        }
+                    } else if let Some(eb) = else_branch {
+                        let pruned = prune_dead_branches_with_bounds(eb, bounds, stats);
+                        new_stmts.extend(pruned.statements);
+                        if let Some(res) = pruned.result {
+                            new_stmts.push(Statement::Expr(*res));
+                        }
+                    }
+                    continue;
+                }
+                new_stmts.push(stmt.clone());
+            }
+            _ => new_stmts.push(stmt.clone()),
+        }
+    }
+    Block {
+        statements: new_stmts,
+        result: block.result.clone(),
+        span: block.span,
+    }
 }
 
 fn optimize_statement_list(stmts: &[Statement], stats: &mut OptimizationStats) -> Vec<Statement> {

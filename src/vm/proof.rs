@@ -73,15 +73,15 @@ impl SymExpr {
         match self {
             SymExpr::Const(c) => Some(*c),
             SymExpr::Var(name) => env.get(name).copied(),
-            SymExpr::Add(a, b) => Some(a.evaluate(env)? + b.evaluate(env)?),
-            SymExpr::Sub(a, b) => Some(a.evaluate(env)? - b.evaluate(env)?),
-            SymExpr::Mul(a, b) => Some(a.evaluate(env)? * b.evaluate(env)?),
+            SymExpr::Add(a, b) => a.evaluate(env)?.checked_add(b.evaluate(env)?),
+            SymExpr::Sub(a, b) => a.evaluate(env)?.checked_sub(b.evaluate(env)?),
+            SymExpr::Mul(a, b) => a.evaluate(env)?.checked_mul(b.evaluate(env)?),
             SymExpr::Div(a, b) => {
                 let denom = b.evaluate(env)?;
                 if denom == 0 {
                     None
                 } else {
-                    Some(a.evaluate(env)? / denom)
+                    a.evaluate(env)?.checked_div(denom)
                 }
             }
             SymExpr::Mod(a, b) => {
@@ -89,7 +89,7 @@ impl SymExpr {
                 if denom == 0 {
                     None
                 } else {
-                    Some(a.evaluate(env)? % denom)
+                    a.evaluate(env)?.checked_rem(denom)
                 }
             }
         }
@@ -672,9 +672,84 @@ pub fn register_proof_module(globals: &mut HashMap<String, Value>) {
         }),
     );
 
+    // 5. Proof.optimize_report(source_code) -> Map comparing unoptimized vs Lean-4 Proof-Guided bytecode
+    mod_map.insert(
+        "optimize_report".to_string(),
+        Value::Native("Proof.optimize_report".into(), |args| {
+            if args.is_empty() {
+                return Err(
+                    "Proof.optimize_report(source) requires an AETHER source string".into(),
+                );
+            }
+            let src = args[0].to_string();
+            let raw_program =
+                parse(&src).map_err(|(e, span)| format!("{}:{}: {}", span.line, span.col, e))?;
+
+            // Measure baseline bytecode bytes (without proof-guided stripping)
+            let (base_prog, _) = crate::vm::optimizer::optimize_program(&raw_program);
+            let base_fn = crate::vm::BytecodeCompiler::new("<base>", 0).compile(&base_prog)?;
+            let base_bytes = count_total_bytecode_bytes(&base_fn);
+
+            // Run automatic Lean 4 proof-guided optimization (cached!)
+            let proof_ctx =
+                crate::vm::lean_bridge::prove_program_for_optimizer(&raw_program, false)?;
+            let (opt_prog, stats) = crate::vm::optimizer::optimize_program_with_proofs(
+                &raw_program,
+                &proof_ctx.proved_functions,
+            );
+            let opt_fn = crate::vm::BytecodeCompiler::new("<opt>", 0)
+                .with_proved_intents(proof_ctx.proved_functions.clone())
+                .compile(&opt_prog)?;
+            let opt_bytes = count_total_bytecode_bytes(&opt_fn);
+
+            let mut map = HashMap::new();
+            map.insert("verified".to_string(), Value::Bool(proof_ctx.all_verified));
+            map.insert("cache_hit".to_string(), Value::Bool(proof_ctx.cache_hit));
+            map.insert(
+                "theorems_proved".to_string(),
+                Value::Int(proof_ctx.theorems_proved as i64),
+            );
+            map.insert(
+                "ensure_checks_eliminated".to_string(),
+                Value::Int(stats.ensure_checks_eliminated as i64),
+            );
+            map.insert(
+                "dead_branches_eliminated".to_string(),
+                Value::Int(stats.proof_dead_branches_eliminated as i64),
+            );
+            map.insert(
+                "baseline_bytecode_bytes".to_string(),
+                Value::Int(base_bytes as i64),
+            );
+            map.insert(
+                "optimized_bytecode_bytes".to_string(),
+                Value::Int(opt_bytes as i64),
+            );
+            map.insert(
+                "bytes_saved".to_string(),
+                Value::Int(base_bytes.saturating_sub(opt_bytes) as i64),
+            );
+            map.insert(
+                "certificate_sha256".to_string(),
+                Value::string(proof_ctx.certificate_sha256),
+            );
+            Ok(Value::map(map))
+        }),
+    );
+
     let val = Value::map(mod_map);
     globals.insert("__native_proof".to_string(), val.clone());
     globals.insert("proof".to_string(), val.clone());
     globals.insert("aether_proof".to_string(), val.clone());
     globals.insert("Proof".to_string(), val);
+}
+
+fn count_total_bytecode_bytes(func: &crate::vm::CompiledFunction) -> usize {
+    let mut total = func.chunk.code.len();
+    for c in &func.chunk.constants {
+        if let Value::Function(sub) = c {
+            total += count_total_bytecode_bytes(sub);
+        }
+    }
+    total
 }

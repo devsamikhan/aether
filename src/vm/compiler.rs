@@ -31,6 +31,8 @@ pub struct BytecodeCompiler {
     current_class_name: Option<String>,
     is_generator: bool,
     deferred_exprs: Vec<Expr>,
+    pub proved_intent_functions: std::collections::HashSet<String>,
+    pub ensure_checks_eliminated: usize,
 }
 
 impl BytecodeCompiler {
@@ -50,7 +52,14 @@ impl BytecodeCompiler {
             current_class_name: None,
             is_generator: false,
             deferred_exprs: Vec::new(),
+            proved_intent_functions: std::collections::HashSet::new(),
+            ensure_checks_eliminated: 0,
         }
+    }
+
+    pub fn with_proved_intents(mut self, proved: std::collections::HashSet<String>) -> Self {
+        self.proved_intent_functions = proved;
+        self
     }
 
     fn emit_deferred_cleanups(&mut self, span: Span) -> Result<(), String> {
@@ -530,32 +539,40 @@ impl BytecodeCompiler {
                     sub_compiler.emit_op(OpCode::Nil, *span);
                 }
 
-                // Bind return value to `result` local so `ensure` post-conditions can inspect `result`
-                sub_compiler.add_local("result".to_string(), *span)?;
-                let res_slot = sub_compiler.locals.len() - 1;
+                // Proof-Guided Optimization: if Lean 4 mathematically proved
+                // `forall args, require(args) -> ensure(body(args))`, the runtime `ensure`
+                // checks and `result` local slot are mathematically redundant -> ZERO overhead!
+                if self.proved_intent_functions.contains(name) && !ensure.is_empty() {
+                    self.ensure_checks_eliminated += ensure.len();
+                    sub_compiler.emit_op(OpCode::Return, *span);
+                } else {
+                    // Bind return value to `result` local so `ensure` post-conditions can inspect `result`
+                    sub_compiler.add_local("result".to_string(), *span)?;
+                    let res_slot = sub_compiler.locals.len() - 1;
 
-                // Emit post-conditions (ensure assertions)
-                for ens in ensure {
-                    sub_compiler.compile_expression(ens)?;
-                    let fail_jump = sub_compiler.emit_jump(OpCode::JumpIfFalse, ens.span());
-                    sub_compiler.emit_op(OpCode::Pop, ens.span());
-                    let ok_jump = sub_compiler.emit_jump(OpCode::Jump, ens.span());
-                    sub_compiler.patch_jump(fail_jump);
-                    sub_compiler.emit_op(OpCode::Pop, ens.span());
-                    let err_msg = Value::string(format!(
-                        "ContractViolationError: ensure postcondition failed in intent '{}'",
-                        name
-                    ));
-                    let err_idx = sub_compiler.add_constant(err_msg);
-                    sub_compiler.emit_op(OpCode::Constant, ens.span());
-                    sub_compiler.emit_u16(err_idx as u16, ens.span());
-                    sub_compiler.emit_op(OpCode::Raise, ens.span());
-                    sub_compiler.patch_jump(ok_jump);
+                    // Emit post-conditions (ensure assertions)
+                    for ens in ensure {
+                        sub_compiler.compile_expression(ens)?;
+                        let fail_jump = sub_compiler.emit_jump(OpCode::JumpIfFalse, ens.span());
+                        sub_compiler.emit_op(OpCode::Pop, ens.span());
+                        let ok_jump = sub_compiler.emit_jump(OpCode::Jump, ens.span());
+                        sub_compiler.patch_jump(fail_jump);
+                        sub_compiler.emit_op(OpCode::Pop, ens.span());
+                        let err_msg = Value::string(format!(
+                            "ContractViolationError: ensure postcondition failed in intent '{}'",
+                            name
+                        ));
+                        let err_idx = sub_compiler.add_constant(err_msg);
+                        sub_compiler.emit_op(OpCode::Constant, ens.span());
+                        sub_compiler.emit_u16(err_idx as u16, ens.span());
+                        sub_compiler.emit_op(OpCode::Raise, ens.span());
+                        sub_compiler.patch_jump(ok_jump);
+                    }
+
+                    sub_compiler.emit_op(OpCode::GetLocal, *span);
+                    sub_compiler.emit_u16(res_slot as u16, *span);
+                    sub_compiler.emit_op(OpCode::Return, *span);
                 }
-
-                sub_compiler.emit_op(OpCode::GetLocal, *span);
-                sub_compiler.emit_u16(res_slot as u16, *span);
-                sub_compiler.emit_op(OpCode::Return, *span);
 
                 let compiled_fn = sub_compiler.function;
                 let const_idx = self.add_constant(Value::Function(Arc::new(compiled_fn)));

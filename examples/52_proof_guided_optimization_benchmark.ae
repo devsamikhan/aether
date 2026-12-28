@@ -1,0 +1,55 @@
+// ==============================================================================
+// Example 52: Automatic Lean 4 Proof-Guided Optimization & Speedup Showcase
+// When AETHER compiles & runs this script:
+//   1. Lean 4 mathematically proves all `intent` contracts (cached by SHA-256).
+//   2. Proved `ensure` postconditions are STRIPPED at compile time (0 runtime cost).
+//   3. Defensive branches contradicted by `require` bounds are ELIMINATED.
+//   4. Smaller bytecode + zero redundant checks = BOTH 100% Accuracy & Higher Speed!
+// ==============================================================================
+
+print("=== AETHER Automatic Lean 4 Proof-Guided Optimization ===")
+
+let contract_src = "
+intent safe_ledger_step(balance: Int, amount: Int) -> Int:
+    require balance >= 0
+    require amount > 0
+    require amount <= balance
+    ensure result >= 0
+    ensure result == balance - amount
+    if balance < 0:
+        return 0
+    return balance - amount
+"
+
+let rep = Proof.optimize_report(contract_src)
+print("1. Lean 4 Verified            :", rep["verified"])
+print("2. SHA-256 Proof Cache Hit    :", rep["cache_hit"])
+print("3. Theorems Proved            :", rep["theorems_proved"])
+print("4. Ensure Checks Stripped     :", rep["ensure_checks_eliminated"])
+print("5. Dead Branches Eliminated   :", rep["dead_branches_eliminated"])
+print("6. Baseline Bytecode (bytes)  :", rep["baseline_bytecode_bytes"])
+print("7. Optimized Bytecode (bytes) :", rep["optimized_bytecode_bytes"])
+print("8. Bytecode Saved (bytes)     :", rep["bytes_saved"])
+print("9. Certificate                : sha256:" + rep["certificate_sha256"])
+
+// Live execution of the Lean-4-proved, zero-overhead intent function!
+intent safe_ledger_step(balance: Int, amount: Int) -> Int:
+    require balance >= 0
+    require amount > 0
+    require amount <= balance
+    ensure result >= 0
+    ensure result == balance - amount
+    if balance < 0:
+        return 0
+    return balance - amount
+
+let t0 = clock()
+let acc = 0
+let i = 0
+while i < 50000:
+    acc = acc + safe_ledger_step(1000, 1)
+    i = i + 1
+let elapsed_ms = (clock() - t0) * 1000.0
+
+assert(acc == 49950000, "50,000 proved ledger calls must equal 49,950,000")
+print("\n50,000 Lean-4-proved zero-overhead intent calls completed in", elapsed_ms, "ms! (acc =", acc, ")")

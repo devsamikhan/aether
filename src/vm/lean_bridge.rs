@@ -7,9 +7,11 @@
 use crate::syntax::ast::{BinaryOp, Block, Expr, Literal, Program, Statement, UnaryOp};
 use crate::syntax::parse;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -241,7 +243,59 @@ fn stmts_to_lean(stmts: &[Statement], trailing: Option<&Expr>) -> Result<String,
         }
         Statement::Pass(_) => stmts_to_lean(&stmts[1..], trailing),
         Statement::Expr(e) if stmts.len() == 1 && trailing.is_none() => expr_to_lean(e),
-        _ => stmts_to_lean(&stmts[1..], trailing),
+        other => Err(format!(
+            "Imperative statement {:?} is outside the pure Lean 4 proof subset",
+            std::mem::discriminant(other)
+        )),
+    }
+}
+
+fn collect_free_calls(expr: &Expr, out: &mut Vec<String>) {
+    match expr {
+        Expr::Call(callee, args, _) => {
+            if let Expr::Ident(name, _) = callee.as_ref() {
+                out.push(sanitize_ident(name));
+            }
+            for a in args {
+                collect_free_calls(a, out);
+            }
+        }
+        Expr::Binary(l, _, r, _) => {
+            collect_free_calls(l, out);
+            collect_free_calls(r, out);
+        }
+        Expr::Unary(_, inner, _) => collect_free_calls(inner, out),
+        Expr::If {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            collect_free_calls(condition, out);
+            collect_block_calls(then_branch, out);
+            if let Some(eb) = else_branch {
+                collect_block_calls(eb, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_block_calls(block: &Block, out: &mut Vec<String>) {
+    for st in &block.statements {
+        match st {
+            Statement::Let {
+                initializer: Some(e),
+                ..
+            } => collect_free_calls(e, out),
+            Statement::Assign { value, .. } => collect_free_calls(value, out),
+            Statement::Return { value: Some(e), .. } => collect_free_calls(e, out),
+            Statement::Expr(e) => collect_free_calls(e, out),
+            _ => {}
+        }
+    }
+    if let Some(r) = &block.result {
+        collect_free_calls(r, out);
     }
 }
 
@@ -278,10 +332,12 @@ pub fn transpile_program_to_lean(program: &Program) -> Result<LeanTranspileResul
     out.push_str(
         "-- Zero external Mathlib dependencies; verified by Lean 4 core kernel (`omega`)\n\n",
     );
-    out.push_str("namespace AetherVerified\n\n");
+    out.push_str("namespace AetherVerified\n");
+    out.push_str("set_option linter.unusedVariables false\n\n");
 
     let mut theorems = Vec::new();
     let mut skipped_functions = Vec::new();
+    let mut defined_defs: HashSet<String> = HashSet::new();
 
     for stmt in &program.statements {
         match stmt {
@@ -289,19 +345,27 @@ pub fn transpile_program_to_lean(program: &Program) -> Result<LeanTranspileResul
                 name, params, body, ..
             } => {
                 let lname = sanitize_ident(name);
-                if let Ok(body_term) = block_to_lean(body) {
-                    let param_sig: String = params
-                        .iter()
-                        .map(|p| format!("({} : Int)", sanitize_ident(&p.name)))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    if param_sig.is_empty() {
-                        out.push_str(&format!("def {} : Int :=\n  {}\n\n", lname, body_term));
+                let mut calls = Vec::new();
+                collect_block_calls(body, &mut calls);
+                let calls_all_known = calls.iter().all(|c| defined_defs.contains(c));
+                if calls_all_known {
+                    if let Ok(body_term) = block_to_lean(body) {
+                        let param_sig: String = params
+                            .iter()
+                            .map(|p| format!("({} : Int)", sanitize_ident(&p.name)))
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if param_sig.is_empty() {
+                            out.push_str(&format!("def {} : Int :=\n  {}\n\n", lname, body_term));
+                        } else {
+                            out.push_str(&format!(
+                                "def {} {} : Int :=\n  {}\n\n",
+                                lname, param_sig, body_term
+                            ));
+                        }
+                        defined_defs.insert(lname);
                     } else {
-                        out.push_str(&format!(
-                            "def {} {} : Int :=\n  {}\n\n",
-                            lname, param_sig, body_term
-                        ));
+                        skipped_functions.push(name.clone());
                     }
                 } else {
                     skipped_functions.push(name.clone());
@@ -338,6 +402,7 @@ pub fn transpile_program_to_lean(program: &Program) -> Result<LeanTranspileResul
                         lname, param_sig, body_term
                     ));
                 }
+                defined_defs.insert(lname.clone());
 
                 if ensure.is_empty() {
                     // Still generate a well-typed reflexivity check theorem so Lean approves the definition
@@ -526,6 +591,249 @@ pub fn verify_source_with_lean(
         stderr,
         duration_ms,
         certificate_sha256: if verified { cert_hash } else { String::new() },
+    })
+}
+
+/// Summary of Lean 4 mathematical proofs available to the compiler & optimizer.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct ProofOptimizationContext {
+    pub lean_available: bool,
+    pub lean_version: String,
+    pub all_verified: bool,
+    pub cache_hit: bool,
+    pub proved_functions: HashSet<String>,
+    pub theorems_proved: usize,
+    pub certificate_sha256: String,
+    pub duration_ms: u128,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedProofEntry {
+    verified: bool,
+    lean_version: String,
+    theorems_proved: usize,
+    proved_functions: Vec<String>,
+    certificate_sha256: String,
+}
+
+fn proof_memory_cache() -> &'static Mutex<HashMap<String, CachedProofEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, CachedProofEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn proof_disk_cache_path(cache_key: &str) -> PathBuf {
+    std::env::temp_dir()
+        .join("aether_lean_proof_cache")
+        .join(format!("{}.json", cache_key))
+}
+
+/// Automatically proves `intent` contracts in `program` via Lean 4 (with SHA-256 RAM+disk cache)
+/// so the AETHER optimizer and bytecode compiler can eliminate redundant runtime `ensure` checks
+/// and mathematically unreachable branches with zero runtime overhead.
+///
+/// - When `strict == true`, returns `Err(...)` if any `intent` contract fails Lean 4 verification.
+/// - When `strict == false`, returns the set of Lean-4-proved functions (empty if Lean is absent
+///   or a contract is unproved, keeping full runtime contract checks intact for unproved functions).
+pub fn prove_program_for_optimizer(
+    program: &Program,
+    strict: bool,
+) -> Result<ProofOptimizationContext, String> {
+    // Fast-path: zero overhead for programs without any `intent` functions with `ensure` contracts.
+    let has_intent_with_ensure = program.statements.iter().any(|s| {
+        matches!(
+            s,
+            Statement::IntentDef { ensure, .. } if !ensure.is_empty()
+        )
+    });
+    if !has_intent_with_ensure {
+        return Ok(ProofOptimizationContext {
+            lean_available: find_lean_binary().is_some(),
+            all_verified: true,
+            ..Default::default()
+        });
+    }
+
+    let lean_bin = match find_lean_binary() {
+        Some(bin) => bin,
+        None => {
+            if strict {
+                return Err(
+                    "Strict Lean 4 proof mode requires `lean` installed (via elan)".to_string(),
+                );
+            }
+            return Ok(ProofOptimizationContext::default());
+        }
+    };
+
+    let transpiled = match transpile_program_to_lean(program) {
+        Ok(t) => t,
+        Err(e) => {
+            if strict {
+                return Err(format!("Lean 4 transpilation failed in strict mode: {}", e));
+            }
+            return Ok(ProofOptimizationContext {
+                lean_available: true,
+                ..Default::default()
+            });
+        }
+    };
+
+    if transpiled.theorems.is_empty() {
+        return Ok(ProofOptimizationContext {
+            lean_available: true,
+            all_verified: true,
+            ..Default::default()
+        });
+    }
+
+    // Security anti-cheat check
+    if transpiled.lean_code.contains("sorry") || transpiled.lean_code.contains("axiom ") {
+        return Err("Refusing to accept Lean 4 proof containing `sorry` or `axiom`".to_string());
+    }
+
+    let version = lean_version_string(&lean_bin);
+    let cache_key = simple_sha256_hex(
+        format!(
+            "AETHER_PROOF_CACHE_V1\n{}\n---\n{}",
+            version, transpiled.lean_code
+        )
+        .as_bytes(),
+    );
+
+    // 1. Check in-memory SHA-256 proof cache (< 0.05 ms)
+    if let Ok(guard) = proof_memory_cache().lock() {
+        if let Some(entry) = guard.get(&cache_key) {
+            if strict && !entry.verified {
+                return Err(
+                    "Lean 4 Mathematical Proof Gate REJECTED program (cached failure)".to_string(),
+                );
+            }
+            return Ok(ProofOptimizationContext {
+                lean_available: true,
+                lean_version: entry.lean_version.clone(),
+                all_verified: entry.verified,
+                cache_hit: true,
+                proved_functions: entry.proved_functions.iter().cloned().collect(),
+                theorems_proved: entry.theorems_proved,
+                certificate_sha256: entry.certificate_sha256.clone(),
+                duration_ms: 0,
+            });
+        }
+    }
+
+    // 2. Check disk SHA-256 proof cache (< 0.5 ms across CLI invocations!)
+    let disk_path = proof_disk_cache_path(&cache_key);
+    if disk_path.is_file() {
+        if let Ok(raw) = fs::read_to_string(&disk_path) {
+            if let Ok(entry) = serde_json::from_str::<CachedProofEntry>(&raw) {
+                if let Ok(mut guard) = proof_memory_cache().lock() {
+                    guard.insert(cache_key.clone(), entry.clone());
+                }
+                if strict && !entry.verified {
+                    return Err(
+                        "Lean 4 Mathematical Proof Gate REJECTED program (cached failure)"
+                            .to_string(),
+                    );
+                }
+                return Ok(ProofOptimizationContext {
+                    lean_available: true,
+                    lean_version: entry.lean_version,
+                    all_verified: entry.verified,
+                    cache_hit: true,
+                    proved_functions: entry.proved_functions.into_iter().collect(),
+                    theorems_proved: entry.theorems_proved,
+                    certificate_sha256: entry.certificate_sha256,
+                    duration_ms: 0,
+                });
+            }
+        }
+    }
+
+    // 3. Cache miss -> invoke real Lean 4 kernel!
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = std::env::temp_dir().join(format!(
+        "aether_opt_proof_{}_{}.lean",
+        std::process::id(),
+        nanos
+    ));
+    fs::write(&tmp_path, &transpiled.lean_code)
+        .map_err(|e| format!("Failed to write temp Lean 4 file: {}", e))?;
+
+    let start = Instant::now();
+    let output = Command::new(&lean_bin)
+        .arg(&tmp_path)
+        .output()
+        .map_err(|e| format!("Failed to execute Lean 4 kernel: {}", e))?;
+    let duration_ms = start.elapsed().as_millis();
+    let _ = fs::remove_file(&tmp_path);
+
+    let verified = output.status.success();
+    let proved_funcs: Vec<String> = if verified {
+        let mut set: HashSet<String> = HashSet::new();
+        for t in &transpiled.theorems {
+            set.insert(t.function_name.clone());
+        }
+        let mut v: Vec<String> = set.into_iter().collect();
+        v.sort();
+        v
+    } else {
+        Vec::new()
+    };
+
+    let cert_hash = if verified {
+        cache_key.clone()
+    } else {
+        String::new()
+    };
+    let entry = CachedProofEntry {
+        verified,
+        lean_version: version.clone(),
+        theorems_proved: if verified {
+            transpiled.theorems.len()
+        } else {
+            0
+        },
+        proved_functions: proved_funcs.clone(),
+        certificate_sha256: cert_hash.clone(),
+    };
+
+    if let Ok(mut guard) = proof_memory_cache().lock() {
+        guard.insert(cache_key.clone(), entry.clone());
+    }
+    if verified {
+        if let Some(parent) = disk_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string(&entry) {
+            let _ = fs::write(&disk_path, json);
+        }
+    }
+
+    if strict && !verified {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "Lean 4 Mathematical Proof Gate REJECTED program before execution.\n{}{}",
+            stdout, stderr
+        ));
+    }
+
+    Ok(ProofOptimizationContext {
+        lean_available: true,
+        lean_version: version,
+        all_verified: verified,
+        cache_hit: false,
+        proved_functions: proved_funcs.into_iter().collect(),
+        theorems_proved: if verified {
+            transpiled.theorems.len()
+        } else {
+            0
+        },
+        certificate_sha256: cert_hash,
+        duration_ms,
     })
 }
 

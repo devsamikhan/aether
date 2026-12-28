@@ -1,0 +1,1190 @@
+// ==============================================================================
+// AETHER School Management System (Command-Line Edition)
+// Built with 100% pure AETHER:
+//   - Persistent WAL-backed Database (Database.open / insert / find / update / delete)
+//   - Lean 4 Mathematically Verified `intent` contracts (zero runtime `ensure` cost!)
+//   - Complete Student, Teacher, Course, Enrollment, Attendance, Exam/Grade,
+//     Fee Voucher/Payment, Notice Board, Dashboard Analytics & JSON Backup modules.
+//
+// Run (Standard):
+//   aether run projects/school_management_system/school_cli.ae
+// Run (Strict Lean 4 Mathematical Proof Gate + Speed Optimization):
+//   aether run --verified projects/school_management_system/school_cli.ae
+// Build Standalone Proof-Carrying Executable:
+//   aether build projects/school_management_system/school_cli.ae --verified --lean --standalone -o school_sms.exe
+// ==============================================================================
+
+// ==============================================================================
+// 1. LEAN 4 MATHEMATICALLY VERIFIED CORE SCHOOL RULES
+//    Every `intent` contract below is automatically proved by the real Lean 4
+//    kernel (`omega`) before execution, and proved `ensure` checks are stripped!
+// ==============================================================================
+
+intent calc_remaining_fee(due_amount: Int, payment: Int) -> Int:
+    require due_amount >= 0
+    require payment > 0
+    require payment <= due_amount
+    ensure result >= 0
+    ensure result == due_amount - payment
+    return due_amount - payment
+
+intent calc_net_tuition(tuition: Int, discount: Int) -> Int:
+    require tuition >= 0
+    require discount >= 0
+    require discount <= tuition
+    ensure result >= 0
+    ensure result <= tuition
+    return tuition - discount
+
+intent calc_late_fee_total(base_fee: Int, late_days: Int) -> Int:
+    require base_fee >= 0
+    require late_days >= 0
+    ensure result >= base_fee
+    ensure result <= base_fee + 2000
+    let fine = late_days * 100
+    if fine > 2000:
+        return base_fee + 2000
+    return base_fee + fine
+
+intent calc_total_marks_3(m1: Int, m2: Int, m3: Int) -> Int:
+    require m1 >= 0
+    require m1 <= 100
+    require m2 >= 0
+    require m2 <= 100
+    require m3 >= 0
+    require m3 <= 100
+    ensure result >= 0
+    ensure result <= 300
+    return m1 + m2 + m3
+
+intent classify_grade_code(pct: Int) -> Int:
+    require pct >= 0
+    require pct <= 100
+    ensure result >= 0
+    ensure result <= 5
+    if pct >= 90:
+        return 5
+    if pct >= 80:
+        return 4
+    if pct >= 70:
+        return 3
+    if pct >= 60:
+        return 2
+    if pct >= 40:
+        return 1
+    return 0
+
+intent safe_available_seats(capacity: Int, enrolled: Int) -> Int:
+    require capacity >= 0
+    require enrolled >= 0
+    require enrolled <= capacity
+    ensure result >= 0
+    ensure result == capacity - enrolled
+    return capacity - enrolled
+
+// ==============================================================================
+// 2. FORMATTING & SAFE INPUT HELPERS
+// ==============================================================================
+
+fn repeat_char(ch, count):
+    let out = ""
+    let i = 0
+    while i < count:
+        out = out + ch
+        i = i + 1
+    return out
+
+fn pad_right(val, width):
+    let s = str(val)
+    let diff = width - len(s)
+    if diff <= 0:
+        return s
+    return s + repeat_char(" ", diff)
+
+fn pad_left(val, width):
+    let s = str(val)
+    let diff = width - len(s)
+    if diff <= 0:
+        return s
+    return repeat_char(" ", diff) + s
+
+fn print_banner(title):
+    let line = repeat_char("=", 72)
+    print("\n" + line)
+    print("  " + title)
+    print(line)
+
+fn print_divider():
+    print(repeat_char("-", 72))
+
+fn parse_int_safe(raw, fallback):
+    try:
+        let t = str(raw).trim()
+        if len(t) == 0:
+            return fallback
+        return int(t)
+    catch e:
+        return fallback
+
+fn read_text(prompt, default_val):
+    let raw = input(prompt)
+    let t = raw.trim()
+    if len(t) == 0:
+        return default_val
+    return t
+
+fn read_int(prompt, fallback):
+    let raw = input(prompt)
+    return parse_int_safe(raw, fallback)
+
+fn grade_code_to_label(code):
+    if code == 5:
+        return "A+"
+    if code == 4:
+        return "A"
+    if code == 3:
+        return "B"
+    if code == 2:
+        return "C"
+    if code == 1:
+        return "D"
+    return "F"
+
+fn pct_from_ratio(num, den):
+    if den <= 0:
+        return 0
+    return Math.round((float(num) * 100.0) / float(den))
+
+fn clamp_int(v, lo, hi):
+    if v < lo:
+        return lo
+    if v > hi:
+        return hi
+    return v
+
+fn get_today_hint():
+    return "2026-12-28"
+
+// ==============================================================================
+// 3. DATABASE LAYER (Persistent WAL-Backed Collections)
+// ==============================================================================
+
+let DB_PATH = "school_data.db"
+let db = Database.open(DB_PATH)
+
+fn next_id(entity_key, prefix):
+    let rec = Database.find_one(db, "meta", { "key": entity_key })
+    let val = 101
+    if rec != nil:
+        val = int(rec["val"]) + 1
+        Database.update(db, "meta", { "key": entity_key }, { "val": val })
+    else:
+        Database.insert(db, "meta", { "key": entity_key, "val": val })
+    return prefix + "-" + str(val)
+
+fn seed_demo_data_if_empty():
+    let count = Database.count(db, "students", {})
+    if count > 0:
+        return false
+
+    // Teachers
+    let t1 = next_id("teacher", "TCH")
+    let t2 = next_id("teacher", "TCH")
+    let t3 = next_id("teacher", "TCH")
+    Database.insert(db, "teachers", { "id": t1, "name": "Dr. Tariq Mahmood", "subject": "Mathematics", "phone": "0300-1112233", "salary": 85000 })
+    Database.insert(db, "teachers", { "id": t2, "name": "Prof. Sana Malik", "subject": "Computer Science", "phone": "0301-4445566", "salary": 80000 })
+    Database.insert(db, "teachers", { "id": t3, "name": "Ms. Hina Qureshi", "subject": "Physics", "phone": "0302-7778899", "salary": 75000 })
+
+    // Courses
+    let c1 = next_id("course", "CRS")
+    let c2 = next_id("course", "CRS")
+    let c3 = next_id("course", "CRS")
+    Database.insert(db, "courses", { "id": c1, "code": "MATH-10", "title": "Mathematics Grade 10", "teacher_id": t1, "capacity": 30, "enrolled": 3, "fee": 5000 })
+    Database.insert(db, "courses", { "id": c2, "code": "CS-10", "title": "Computer Science Grade 10", "teacher_id": t2, "capacity": 25, "enrolled": 3, "fee": 6000 })
+    Database.insert(db, "courses", { "id": c3, "code": "PHY-10", "title": "Physics Grade 10", "teacher_id": t3, "capacity": 30, "enrolled": 2, "fee": 5500 })
+
+    // Students
+    let s1 = next_id("student", "STU")
+    let s2 = next_id("student", "STU")
+    let s3 = next_id("student", "STU")
+    Database.insert(db, "students", { "id": s1, "name": "Ali Ahmed", "class_name": "Grade 10-A", "age": 15, "guardian": "Ahmed Raza", "phone": "0312-1002003", "status": "Active" })
+    Database.insert(db, "students", { "id": s2, "name": "Ayesha Khan", "class_name": "Grade 10-A", "age": 15, "guardian": "Imran Khan", "phone": "0313-4005006", "status": "Active" })
+    Database.insert(db, "students", { "id": s3, "name": "Bilal Raza", "class_name": "Grade 10-B", "age": 16, "guardian": "Salman Raza", "phone": "0314-7008009", "status": "Active" })
+
+    // Enrollments
+    Database.insert(db, "enrollments", { "student_id": s1, "course_id": c1, "date": "2026-09-01" })
+    Database.insert(db, "enrollments", { "student_id": s1, "course_id": c2, "date": "2026-09-01" })
+    Database.insert(db, "enrollments", { "student_id": s1, "course_id": c3, "date": "2026-09-01" })
+    Database.insert(db, "enrollments", { "student_id": s2, "course_id": c1, "date": "2026-09-01" })
+    Database.insert(db, "enrollments", { "student_id": s2, "course_id": c2, "date": "2026-09-01" })
+    Database.insert(db, "enrollments", { "student_id": s2, "course_id": c3, "date": "2026-09-01" })
+    Database.insert(db, "enrollments", { "student_id": s3, "course_id": c1, "date": "2026-09-01" })
+    Database.insert(db, "enrollments", { "student_id": s3, "course_id": c2, "date": "2026-09-01" })
+
+    // Attendance
+    Database.insert(db, "attendance", { "student_id": s1, "date": "2026-12-26", "status": "P" })
+    Database.insert(db, "attendance", { "student_id": s1, "date": "2026-12-27", "status": "P" })
+    Database.insert(db, "attendance", { "student_id": s1, "date": "2026-12-28", "status": "P" })
+    Database.insert(db, "attendance", { "student_id": s2, "date": "2026-12-26", "status": "P" })
+    Database.insert(db, "attendance", { "student_id": s2, "date": "2026-12-27", "status": "P" })
+    Database.insert(db, "attendance", { "student_id": s2, "date": "2026-12-28", "status": "A" })
+    Database.insert(db, "attendance", { "student_id": s3, "date": "2026-12-26", "status": "P" })
+    Database.insert(db, "attendance", { "student_id": s3, "date": "2026-12-27", "status": "L" })
+    Database.insert(db, "attendance", { "student_id": s3, "date": "2026-12-28", "status": "P" })
+
+    // Exam Grades (3-subject Mid-Term marks proved via calc_total_marks_3 & classify_grade_code)
+    let g1_tot = calc_total_marks_3(88, 94, 85)
+    let g1_pct = pct_from_ratio(g1_tot, 300)
+    let g1_lbl = grade_code_to_label(classify_grade_code(g1_pct))
+    Database.insert(db, "grades", { "student_id": s1, "exam": "Mid-Term 2026", "math": 88, "cs": 94, "physics": 85, "total": g1_tot, "percentage": g1_pct, "grade": g1_lbl })
+
+    let g2_tot = calc_total_marks_3(95, 92, 90)
+    let g2_pct = pct_from_ratio(g2_tot, 300)
+    let g2_lbl = grade_code_to_label(classify_grade_code(g2_pct))
+    Database.insert(db, "grades", { "student_id": s2, "exam": "Mid-Term 2026", "math": 95, "cs": 92, "physics": 90, "total": g2_tot, "percentage": g2_pct, "grade": g2_lbl })
+
+    let g3_tot = calc_total_marks_3(68, 74, 62)
+    let g3_pct = pct_from_ratio(g3_tot, 300)
+    let g3_lbl = grade_code_to_label(classify_grade_code(g3_pct))
+    Database.insert(db, "grades", { "student_id": s3, "exam": "Mid-Term 2026", "math": 68, "cs": 74, "physics": 62, "total": g3_tot, "percentage": g3_pct, "grade": g3_lbl })
+
+    // Fee Vouchers
+    let f1 = next_id("fee", "FEE")
+    let f2 = next_id("fee", "FEE")
+    let f3 = next_id("fee", "FEE")
+    let net1 = calc_net_tuition(15000, 1000)
+    let net2 = calc_net_tuition(15000, 3000)
+    let net3 = calc_late_fee_total(15000, 4)
+    Database.insert(db, "fees", { "id": f1, "student_id": s1, "month": "Dec 2026", "total_due": net1, "paid": net1, "remaining": 0, "status": "PAID" })
+    Database.insert(db, "fees", { "id": f2, "student_id": s2, "month": "Dec 2026", "total_due": net2, "paid": 6000, "remaining": calc_remaining_fee(net2, 6000), "status": "PARTIAL" })
+    Database.insert(db, "fees", { "id": f3, "student_id": s3, "month": "Dec 2026", "total_due": net3, "paid": 0, "remaining": net3, "status": "UNPAID" })
+
+    // Notices
+    let n1 = next_id("notice", "NTC")
+    let n2 = next_id("notice", "NTC")
+    Database.insert(db, "notices", { "id": n1, "date": "2026-12-20", "title": "Winter Vacation Schedule", "body": "School will remain closed from Jan 1 to Jan 10, 2027." })
+    Database.insert(db, "notices", { "id": n2, "date": "2026-12-26", "title": "Final Exam Date Sheet", "body": "Final Term exams begin Feb 15, 2027. Clear all pending dues early." })
+
+    return true
+
+fn find_student_name(student_id):
+    let st = Database.find_one(db, "students", { "id": student_id })
+    if st == nil:
+        return "(Unknown)"
+    return str(st["name"])
+
+fn find_teacher_name(teacher_id):
+    let tc = Database.find_one(db, "teachers", { "id": teacher_id })
+    if tc == nil:
+        return "(Unassigned)"
+    return str(tc["name"])
+
+// ==============================================================================
+// 4. STUDENTS MANAGEMENT
+// ==============================================================================
+
+fn list_students():
+    print_banner("STUDENTS DIRECTORY")
+    let rows = Database.find(db, "students", {})
+    if len(rows) == 0:
+        print("  No students found.")
+        return
+    print(pad_right("ID", 10) + pad_right("Name", 22) + pad_right("Class", 13) + pad_right("Age", 6) + pad_right("Guardian", 18) + "Status")
+    print_divider()
+    for st in rows:
+        print(
+            pad_right(st["id"], 10) +
+            pad_right(st["name"], 22) +
+            pad_right(st["class_name"], 13) +
+            pad_right(st["age"], 6) +
+            pad_right(st["guardian"], 18) +
+            str(st["status"])
+        )
+    print("\nTotal Students: " + str(len(rows)))
+
+fn add_student():
+    print_banner("ADD NEW STUDENT")
+    let name = read_text("Student Full Name: ", "")
+    if len(name) == 0:
+        print("  [Error] Name cannot be empty.")
+        return
+    let class_name = read_text("Class/Section (e.g. Grade 10-A): ", "Grade 10-A")
+    let age = clamp_int(read_int("Age (5-25): ", 15), 5, 25)
+    let guardian = read_text("Guardian Name: ", "N/A")
+    let phone = read_text("Contact Phone: ", "N/A")
+    let sid = next_id("student", "STU")
+    Database.insert(db, "students", {
+        "id": sid,
+        "name": name,
+        "class_name": class_name,
+        "age": age,
+        "guardian": guardian,
+        "phone": phone,
+        "status": "Active"
+    })
+    print("  [OK] Student registered successfully! Assigned ID: " + sid)
+
+fn search_students():
+    print_banner("SEARCH STUDENTS")
+    let q = read_text("Enter ID, Name, or Class keyword: ", "").lower()
+    if len(q) == 0:
+        print("  [Info] Empty search query.")
+        return
+    let rows = Database.find(db, "students", {})
+    let matches = 0
+    print(pad_right("ID", 10) + pad_right("Name", 22) + pad_right("Class", 14) + "Phone")
+    print_divider()
+    for st in rows:
+        let hit_id = str(st["id"]).lower().contains(q)
+        let hit_name = str(st["name"]).lower().contains(q)
+        let hit_cls = str(st["class_name"]).lower().contains(q)
+        if hit_id or hit_name or hit_cls:
+            print(pad_right(st["id"], 10) + pad_right(st["name"], 22) + pad_right(st["class_name"], 14) + str(st["phone"]))
+            matches = matches + 1
+    print("\nMatches Found: " + str(matches))
+
+fn update_student():
+    print_banner("UPDATE STUDENT")
+    let sid = read_text("Student ID (e.g. STU-101): ", "").upper()
+    let st = Database.find_one(db, "students", { "id": sid })
+    if st == nil:
+        print("  [Error] Student '" + sid + "' not found.")
+        return
+    print("  Editing: " + str(st["name"]) + " (" + str(st["class_name"]) + ") — press Enter to keep current value")
+    let name = read_text("New Name [" + str(st["name"]) + "]: ", str(st["name"]))
+    let cls = read_text("New Class [" + str(st["class_name"]) + "]: ", str(st["class_name"]))
+    let phone = read_text("New Phone [" + str(st["phone"]) + "]: ", str(st["phone"]))
+    let status = read_text("Status (Active/Inactive) [" + str(st["status"]) + "]: ", str(st["status"]))
+    Database.update(db, "students", { "id": sid }, {
+        "name": name,
+        "class_name": cls,
+        "phone": phone,
+        "status": status
+    })
+    print("  [OK] Student " + sid + " updated.")
+
+fn delete_student():
+    print_banner("DELETE STUDENT")
+    let sid = read_text("Student ID to delete (e.g. STU-101): ", "").upper()
+    let st = Database.find_one(db, "students", { "id": sid })
+    if st == nil:
+        print("  [Error] Student '" + sid + "' not found.")
+        return
+    let confirm = read_text("Delete '" + str(st["name"]) + "' (" + sid + ")? Type YES: ", "")
+    if confirm.upper() != "YES":
+        print("  [Cancelled] Deletion aborted.")
+        return
+    Database.delete(db, "students", { "id": sid })
+    Database.delete(db, "enrollments", { "student_id": sid })
+    Database.delete(db, "attendance", { "student_id": sid })
+    Database.delete(db, "grades", { "student_id": sid })
+    Database.delete(db, "fees", { "student_id": sid })
+    print("  [OK] Student " + sid + " and related records removed.")
+
+fn view_student_profile():
+    print_banner("STUDENT FULL PROFILE")
+    let sid = read_text("Student ID (e.g. STU-101): ", "").upper()
+    let st = Database.find_one(db, "students", { "id": sid })
+    if st == nil:
+        print("  [Error] Student '" + sid + "' not found.")
+        return
+    print("  ID       : " + str(st["id"]))
+    print("  Name     : " + str(st["name"]))
+    print("  Class    : " + str(st["class_name"]))
+    print("  Age      : " + str(st["age"]))
+    print("  Guardian : " + str(st["guardian"]))
+    print("  Phone    : " + str(st["phone"]))
+    print("  Status   : " + str(st["status"]))
+
+    let att_rows = Database.find(db, "attendance", { "student_id": sid })
+    let present = 0
+    for a in att_rows:
+        if str(a["status"]) == "P":
+            present = present + 1
+    print("\n  Attendance : " + str(present) + "/" + str(len(att_rows)) + " (" + str(pct_from_ratio(present, len(att_rows))) + "%)")
+
+    let enr_rows = Database.find(db, "enrollments", { "student_id": sid })
+    print("  Enrolled Courses: " + str(len(enr_rows)))
+    for e in enr_rows:
+        let crs = Database.find_one(db, "courses", { "id": e["course_id"] })
+        if crs != nil:
+            print("    - " + str(crs["code"]) + ": " + str(crs["title"]))
+
+    let grade_rows = Database.find(db, "grades", { "student_id": sid })
+    if len(grade_rows) > 0:
+        print("\n  Exams:")
+        for g in grade_rows:
+            print("    - " + str(g["exam"]) + ": " + str(g["total"]) + "/300 (" + str(g["percentage"]) + "%) Grade " + str(g["grade"]))
+
+    let fee_rows = Database.find(db, "fees", { "student_id": sid })
+    if len(fee_rows) > 0:
+        print("\n  Fee Vouchers:")
+        for f in fee_rows:
+            print("    - " + str(f["id"]) + " | " + str(f["month"]) + " | Due: " + str(f["total_due"]) + " | Paid: " + str(f["paid"]) + " | Remaining: " + str(f["remaining"]) + " [" + str(f["status"]) + "]")
+
+fn menu_students():
+    while true:
+        print_banner("MODULE 1: STUDENTS MANAGEMENT")
+        print("  1. List All Students")
+        print("  2. Add New Student")
+        print("  3. Search Students")
+        print("  4. Update Student")
+        print("  5. Delete Student")
+        print("  6. View Full Student Profile")
+        print("  0. Back to Main Menu")
+        let ch = read_text("\nSelect option [0-6]: ", "0")
+        if ch == "1":
+            list_students()
+        elif ch == "2":
+            add_student()
+        elif ch == "3":
+            search_students()
+        elif ch == "4":
+            update_student()
+        elif ch == "5":
+            delete_student()
+        elif ch == "6":
+            view_student_profile()
+        elif ch == "0":
+            return
+        else:
+            print("  [Invalid] Please choose 0-6.")
+
+// ==============================================================================
+// 5. TEACHERS MANAGEMENT
+// ==============================================================================
+
+fn list_teachers():
+    print_banner("TEACHERS DIRECTORY")
+    let rows = Database.find(db, "teachers", {})
+    if len(rows) == 0:
+        print("  No teachers found.")
+        return
+    print(pad_right("ID", 10) + pad_right("Name", 22) + pad_right("Subject", 20) + pad_right("Phone", 15) + "Salary")
+    print_divider()
+    for tc in rows:
+        print(
+            pad_right(tc["id"], 10) +
+            pad_right(tc["name"], 22) +
+            pad_right(tc["subject"], 20) +
+            pad_right(tc["phone"], 15) +
+            "Rs. " + str(tc["salary"])
+        )
+    print("\nTotal Teachers: " + str(len(rows)))
+
+fn add_teacher():
+    print_banner("ADD NEW TEACHER")
+    let name = read_text("Teacher Name: ", "")
+    if len(name) == 0:
+        print("  [Error] Name cannot be empty.")
+        return
+    let subject = read_text("Primary Subject: ", "General")
+    let phone = read_text("Phone: ", "N/A")
+    let salary = read_int("Monthly Salary (Rs.): ", 50000)
+    if salary < 0:
+        salary = 0
+    let tid = next_id("teacher", "TCH")
+    Database.insert(db, "teachers", {
+        "id": tid,
+        "name": name,
+        "subject": subject,
+        "phone": phone,
+        "salary": salary
+    })
+    print("  [OK] Teacher added! ID: " + tid)
+
+fn delete_teacher():
+    let tid = read_text("Teacher ID to delete (e.g. TCH-101): ", "").upper()
+    let tc = Database.find_one(db, "teachers", { "id": tid })
+    if tc == nil:
+        print("  [Error] Teacher not found.")
+        return
+    Database.delete(db, "teachers", { "id": tid })
+    print("  [OK] Teacher " + tid + " deleted.")
+
+fn menu_teachers():
+    while true:
+        print_banner("MODULE 2: TEACHERS MANAGEMENT")
+        print("  1. List All Teachers")
+        print("  2. Add New Teacher")
+        print("  3. Delete Teacher")
+        print("  0. Back to Main Menu")
+        let ch = read_text("\nSelect option [0-3]: ", "0")
+        if ch == "1":
+            list_teachers()
+        elif ch == "2":
+            add_teacher()
+        elif ch == "3":
+            delete_teacher()
+        elif ch == "0":
+            return
+        else:
+            print("  [Invalid] Please choose 0-3.")
+
+// ==============================================================================
+// 6. COURSES & ENROLLMENT MANAGEMENT
+// ==============================================================================
+
+fn list_courses():
+    print_banner("COURSES & SEAT AVAILABILITY")
+    let rows = Database.find(db, "courses", {})
+    if len(rows) == 0:
+        print("  No courses found.")
+        return
+    print(pad_right("ID", 9) + pad_right("Code", 9) + pad_right("Title", 25) + pad_right("Teacher", 18) + pad_right("Seats", 8) + "Fee")
+    print_divider()
+    for c in rows:
+        let cap = int(c["capacity"])
+        let enr = int(c["enrolled"])
+        if enr > cap:
+            enr = cap
+        let avail = safe_available_seats(cap, enr)
+        print(
+            pad_right(c["id"], 9) +
+            pad_right(c["code"], 9) +
+            pad_right(c["title"], 25) +
+            pad_right(find_teacher_name(c["teacher_id"]), 18) +
+            pad_right(str(avail) + "/" + str(cap), 8) +
+            "Rs. " + str(c["fee"])
+        )
+
+fn add_course():
+    print_banner("CREATE COURSE")
+    let code = read_text("Course Code (e.g. ENG-10): ", "").upper()
+    let title = read_text("Course Title: ", "")
+    if len(code) == 0 or len(title) == 0:
+        print("  [Error] Code and Title are required.")
+        return
+    let teacher_id = read_text("Teacher ID (e.g. TCH-101): ", "").upper()
+    let capacity = clamp_int(read_int("Seat Capacity (1-200): ", 30), 1, 200)
+    let fee = read_int("Course Fee (Rs.): ", 5000)
+    if fee < 0:
+        fee = 0
+    let cid = next_id("course", "CRS")
+    Database.insert(db, "courses", {
+        "id": cid,
+        "code": code,
+        "title": title,
+        "teacher_id": teacher_id,
+        "capacity": capacity,
+        "enrolled": 0,
+        "fee": fee
+    })
+    print("  [OK] Course created! ID: " + cid)
+
+fn enroll_student():
+    print_banner("ENROLL STUDENT IN COURSE")
+    let sid = read_text("Student ID (e.g. STU-101): ", "").upper()
+    let cid = read_text("Course ID (e.g. CRS-101): ", "").upper()
+    let st = Database.find_one(db, "students", { "id": sid })
+    let c = Database.find_one(db, "courses", { "id": cid })
+    if st == nil or c == nil:
+        print("  [Error] Invalid Student ID or Course ID.")
+        return
+    let exists = Database.find_one(db, "enrollments", { "student_id": sid, "course_id": cid })
+    if exists != nil:
+        print("  [Info] Student is already enrolled in this course.")
+        return
+    let cap = int(c["capacity"])
+    let enr = int(c["enrolled"])
+    if enr >= cap:
+        print("  [Error] Course is FULL (0 seats remaining).")
+        return
+    Database.insert(db, "enrollments", { "student_id": sid, "course_id": cid, "date": get_today_hint() })
+    Database.update(db, "courses", { "id": cid }, { "enrolled": enr + 1 })
+    let left = safe_available_seats(cap, enr + 1)
+    print("  [OK] Enrolled " + str(st["name"]) + " in " + str(c["title"]) + ". Seats left: " + str(left))
+
+fn view_course_roster():
+    let cid = read_text("Course ID (e.g. CRS-101): ", "").upper()
+    let c = Database.find_one(db, "courses", { "id": cid })
+    if c == nil:
+        print("  [Error] Course not found.")
+        return
+    print_banner("ROSTER: " + str(c["code"]) + " - " + str(c["title"]))
+    let enrs = Database.find(db, "enrollments", { "course_id": cid })
+    if len(enrs) == 0:
+        print("  No students enrolled yet.")
+        return
+    for e in enrs:
+        print("  - " + str(e["student_id"]) + " | " + find_student_name(e["student_id"]) + " (Enrolled: " + str(e["date"]) + ")")
+
+fn menu_courses():
+    while true:
+        print_banner("MODULE 3: COURSES & ENROLLMENT")
+        print("  1. List Courses & Available Seats")
+        print("  2. Create New Course")
+        print("  3. Enroll Student in Course")
+        print("  4. View Course Roster")
+        print("  0. Back to Main Menu")
+        let ch = read_text("\nSelect option [0-4]: ", "0")
+        if ch == "1":
+            list_courses()
+        elif ch == "2":
+            add_course()
+        elif ch == "3":
+            enroll_student()
+        elif ch == "4":
+            view_course_roster()
+        elif ch == "0":
+            return
+        else:
+            print("  [Invalid] Please choose 0-4.")
+
+// ==============================================================================
+// 7. ATTENDANCE MANAGEMENT
+// ==============================================================================
+
+fn mark_single_attendance():
+    print_banner("MARK ATTENDANCE")
+    let sid = read_text("Student ID (e.g. STU-101): ", "").upper()
+    let st = Database.find_one(db, "students", { "id": sid })
+    if st == nil:
+        print("  [Error] Student not found.")
+        return
+    let dt = read_text("Date [" + get_today_hint() + "]: ", get_today_hint())
+    let status = read_text("Status (P=Present / A=Absent / L=Leave) [P]: ", "P").upper()
+    if status != "P" and status != "A" and status != "L":
+        print("  [Error] Invalid status; use P, A, or L.")
+        return
+    let existing = Database.find_one(db, "attendance", { "student_id": sid, "date": dt })
+    if existing != nil:
+        Database.update(db, "attendance", { "student_id": sid, "date": dt }, { "status": status })
+    else:
+        Database.insert(db, "attendance", { "student_id": sid, "date": dt, "status": status })
+    print("  [OK] Attendance saved: " + str(st["name"]) + " | " + dt + " -> " + status)
+
+fn view_attendance_report():
+    print_banner("SCHOOL ATTENDANCE REPORT")
+    let students = Database.find(db, "students", {})
+    print(pad_right("ID", 10) + pad_right("Name", 22) + pad_right("Present", 9) + pad_right("Absent", 9) + pad_right("Leave", 8) + "Rate")
+    print_divider()
+    for st in students:
+        let recs = Database.find(db, "attendance", { "student_id": st["id"] })
+        let p = 0
+        let a = 0
+        let lv = 0
+        for r in recs:
+            let s = str(r["status"])
+            if s == "P":
+                p = p + 1
+            elif s == "A":
+                a = a + 1
+            else:
+                lv = lv + 1
+        let rate = pct_from_ratio(p, len(recs))
+        print(
+            pad_right(st["id"], 10) +
+            pad_right(st["name"], 22) +
+            pad_right(p, 9) +
+            pad_right(a, 9) +
+            pad_right(lv, 8) +
+            str(rate) + "%"
+        )
+
+fn bulk_mark_attendance():
+    print_banner("BULK CLASS ATTENDANCE")
+    let dt = read_text("Date [" + get_today_hint() + "]: ", get_today_hint())
+    let students = Database.find(db, "students", {})
+    if len(students) == 0:
+        print("  No students found.")
+        return
+    for st in students:
+        let status = read_text("  " + str(st["id"]) + " " + pad_right(st["name"], 20) + " [P/A/L, default P]: ", "P").upper()
+        if status != "P" and status != "A" and status != "L":
+            status = "P"
+        let existing = Database.find_one(db, "attendance", { "student_id": st["id"], "date": dt })
+        if existing != nil:
+            Database.update(db, "attendance", { "student_id": st["id"], "date": dt }, { "status": status })
+        else:
+            Database.insert(db, "attendance", { "student_id": st["id"], "date": dt, "status": status })
+    print("  [OK] Bulk attendance completed for " + str(len(students)) + " students on " + dt)
+
+fn menu_attendance():
+    while true:
+        print_banner("MODULE 4: ATTENDANCE MANAGEMENT")
+        print("  1. Mark Single Student Attendance")
+        print("  2. Bulk Mark Attendance (All Students)")
+        print("  3. View Full Attendance Report")
+        print("  0. Back to Main Menu")
+        let ch = read_text("\nSelect option [0-3]: ", "0")
+        if ch == "1":
+            mark_single_attendance()
+        elif ch == "2":
+            bulk_mark_attendance()
+        elif ch == "3":
+            view_attendance_report()
+        elif ch == "0":
+            return
+        else:
+            print("  [Invalid] Please choose 0-3.")
+
+// ==============================================================================
+// 8. EXAMS, GRADES & REPORT CARDS (Lean 4 Verified Scoring)
+// ==============================================================================
+
+fn record_exam_marks():
+    print_banner("RECORD EXAM MARKS (LEAN 4 VERIFIED)")
+    let sid = read_text("Student ID (e.g. STU-101): ", "").upper()
+    let st = Database.find_one(db, "students", { "id": sid })
+    if st == nil:
+        print("  [Error] Student not found.")
+        return
+    let exam = read_text("Exam Name [Final Term 2027]: ", "Final Term 2027")
+    let math = clamp_int(read_int("Mathematics Marks (0-100): ", 0), 0, 100)
+    let cs = clamp_int(read_int("Computer Science Marks (0-100): ", 0), 0, 100)
+    let phy = clamp_int(read_int("Physics Marks (0-100): ", 0), 0, 100)
+    let total = calc_total_marks_3(math, cs, phy)
+    let pct = pct_from_ratio(total, 300)
+    let grade = grade_code_to_label(classify_grade_code(pct))
+    Database.insert(db, "grades", {
+        "student_id": sid,
+        "exam": exam,
+        "math": math,
+        "cs": cs,
+        "physics": phy,
+        "total": total,
+        "percentage": pct,
+        "grade": grade
+    })
+    print("  [OK] Result saved! " + str(st["name"]) + " -> " + str(total) + "/300 (" + str(pct) + "%) Grade: " + grade)
+
+fn view_report_card():
+    print_banner("STUDENT REPORT CARD")
+    let sid = read_text("Student ID (e.g. STU-101): ", "").upper()
+    let st = Database.find_one(db, "students", { "id": sid })
+    if st == nil:
+        print("  [Error] Student not found.")
+        return
+    let rows = Database.find(db, "grades", { "student_id": sid })
+    if len(rows) == 0:
+        print("  No exam records for " + str(st["name"]) + ".")
+        return
+    print("  Student : " + str(st["name"]) + " (" + sid + ") | Class: " + str(st["class_name"]))
+    print_divider()
+    for g in rows:
+        print("  Exam: " + str(g["exam"]))
+        print("    Mathematics      : " + str(g["math"]) + " / 100")
+        print("    Computer Science : " + str(g["cs"]) + " / 100")
+        print("    Physics          : " + str(g["physics"]) + " / 100")
+        print("    TOTAL            : " + str(g["total"]) + " / 300  (" + str(g["percentage"]) + "%)  | GRADE: " + str(g["grade"]))
+        print_divider()
+
+fn view_leaderboard():
+    print_banner("SCHOOL TOPPERS & LEADERBOARD")
+    let rows = Database.find(db, "grades", {})
+    if len(rows) == 0:
+        print("  No exam records yet.")
+        return
+    // Bubble sort copy by percentage descending
+    let sorted = []
+    for r in rows:
+        push(sorted, r)
+    let n = len(sorted)
+    let i = 0
+    while i < n:
+        let j = i + 1
+        while j < n:
+            if int(sorted[j]["percentage"]) > int(sorted[i]["percentage"]):
+                let tmp = sorted[i]
+                sorted[i] = sorted[j]
+                sorted[j] = tmp
+            j = j + 1
+        i = i + 1
+    print(pad_right("Rank", 6) + pad_right("ID", 10) + pad_right("Name", 20) + pad_right("Exam", 16) + pad_right("Total", 10) + pad_right("%", 6) + "Grade")
+    print_divider()
+    let k = 0
+    while k < n:
+        let g = sorted[k]
+        print(
+            pad_right("#" + str(k + 1), 6) +
+            pad_right(g["student_id"], 10) +
+            pad_right(find_student_name(g["student_id"]), 20) +
+            pad_right(g["exam"], 16) +
+            pad_right(str(g["total"]) + "/300", 10) +
+            pad_right(str(g["percentage"]) + "%", 6) +
+            str(g["grade"])
+        )
+        k = k + 1
+
+fn menu_exams():
+    while true:
+        print_banner("MODULE 5: EXAMS, GRADES & REPORT CARDS")
+        print("  1. Record Student Marks (Lean 4 Verified)")
+        print("  2. View Student Report Card")
+        print("  3. View Toppers / Leaderboard")
+        print("  0. Back to Main Menu")
+        let ch = read_text("\nSelect option [0-3]: ", "0")
+        if ch == "1":
+            record_exam_marks()
+        elif ch == "2":
+            view_report_card()
+        elif ch == "3":
+            view_leaderboard()
+        elif ch == "0":
+            return
+        else:
+            print("  [Invalid] Please choose 0-3.")
+
+// ==============================================================================
+// 9. FEE MANAGEMENT & FINANCE (Lean 4 Verified Arithmetic)
+// ==============================================================================
+
+fn list_fees():
+    print_banner("FEE VOUCHERS LEDGER")
+    let rows = Database.find(db, "fees", {})
+    if len(rows) == 0:
+        print("  No fee vouchers found.")
+        return
+    print(pad_right("Voucher", 10) + pad_right("Student", 18) + pad_right("Month", 10) + pad_right("Due", 10) + pad_right("Paid", 10) + pad_right("Left", 10) + "Status")
+    print_divider()
+    for f in rows:
+        print(
+            pad_right(f["id"], 10) +
+            pad_right(find_student_name(f["student_id"]), 18) +
+            pad_right(f["month"], 10) +
+            pad_right(f["total_due"], 10) +
+            pad_right(f["paid"], 10) +
+            pad_right(f["remaining"], 10) +
+            str(f["status"])
+        )
+
+fn create_fee_voucher():
+    print_banner("GENERATE FEE VOUCHER")
+    let sid = read_text("Student ID (e.g. STU-101): ", "").upper()
+    let st = Database.find_one(db, "students", { "id": sid })
+    if st == nil:
+        print("  [Error] Student not found.")
+        return
+    let month = read_text("Billing Month [Jan 2027]: ", "Jan 2027")
+    let tuition = read_int("Base Tuition Fee (Rs.): ", 15000)
+    if tuition < 0:
+        tuition = 0
+    let discount = read_int("Scholarship/Discount (Rs.): ", 0)
+    discount = clamp_int(discount, 0, tuition)
+    let late_days = read_int("Late Days (Rs. 100/day, capped at Rs. 2000): ", 0)
+    if late_days < 0:
+        late_days = 0
+    let after_disc = calc_net_tuition(tuition, discount)
+    let total_due = calc_late_fee_total(after_disc, late_days)
+    let fid = next_id("fee", "FEE")
+    Database.insert(db, "fees", {
+        "id": fid,
+        "student_id": sid,
+        "month": month,
+        "total_due": total_due,
+        "paid": 0,
+        "remaining": total_due,
+        "status": "UNPAID"
+    })
+    print("  [OK] Voucher " + fid + " issued for " + str(st["name"]) + " | Payable: Rs. " + str(total_due))
+
+fn pay_fee():
+    print_banner("PAY FEE VOUCHER (LEAN 4 VERIFIED)")
+    let fid = read_text("Voucher ID (e.g. FEE-102): ", "").upper()
+    let f = Database.find_one(db, "fees", { "id": fid })
+    if f == nil:
+        print("  [Error] Voucher '" + fid + "' not found.")
+        return
+    let rem = int(f["remaining"])
+    if rem <= 0:
+        print("  [Info] Voucher " + fid + " is already fully PAID!")
+        return
+    print("  Student: " + find_student_name(f["student_id"]) + " | Remaining Due: Rs. " + str(rem))
+    let amt = read_int("Payment Amount (Rs.): ", 0)
+    if amt <= 0 or amt > rem:
+        print("  [Error] Payment must be between 1 and " + str(rem) + ".")
+        return
+    let new_rem = calc_remaining_fee(rem, amt)
+    let new_paid = int(f["paid"]) + amt
+    let new_status = "PARTIAL"
+    if new_rem == 0:
+        new_status = "PAID"
+    Database.update(db, "fees", { "id": fid }, {
+        "paid": new_paid,
+        "remaining": new_rem,
+        "status": new_status
+    })
+    print("  [OK] Payment recorded! Paid Rs. " + str(amt) + " | Remaining: Rs. " + str(new_rem) + " [" + new_status + "]")
+
+fn list_defaulters():
+    print_banner("FEE DEFAULTERS LIST")
+    let rows = Database.find(db, "fees", {})
+    let total_pending = 0
+    let count = 0
+    for f in rows:
+        let rem = int(f["remaining"])
+        if rem > 0:
+            print("  " + pad_right(f["id"], 10) + pad_right(find_student_name(f["student_id"]), 22) + pad_right(f["month"], 10) + "Pending: Rs. " + str(rem))
+            total_pending = total_pending + rem
+            count = count + 1
+    print_divider()
+    print("  Pending Vouchers: " + str(count) + " | Total Pending: Rs. " + str(total_pending))
+
+fn menu_fees():
+    while true:
+        print_banner("MODULE 6: FEE MANAGEMENT & FINANCE")
+        print("  1. View All Fee Vouchers")
+        print("  2. Generate New Fee Voucher")
+        print("  3. Pay Fee Voucher (Lean 4 Verified)")
+        print("  4. View Fee Defaulters")
+        print("  0. Back to Main Menu")
+        let ch = read_text("\nSelect option [0-4]: ", "0")
+        if ch == "1":
+            list_fees()
+        elif ch == "2":
+            create_fee_voucher()
+        elif ch == "3":
+            pay_fee()
+        elif ch == "4":
+            list_defaulters()
+        elif ch == "0":
+            return
+        else:
+            print("  [Invalid] Please choose 0-4.")
+
+// ==============================================================================
+// 10. NOTICE BOARD, DASHBOARD, BACKUP & LEAN 4 PROOF STATUS
+// ==============================================================================
+
+fn view_notices():
+    print_banner("SCHOOL NOTICE BOARD")
+    let rows = Database.find(db, "notices", {})
+    if len(rows) == 0:
+        print("  No notices posted.")
+        return
+    for n in rows:
+        print("  [" + str(n["id"]) + "] " + str(n["date"]) + " — " + str(n["title"]))
+        print("      " + str(n["body"]))
+        print_divider()
+
+fn post_notice():
+    let title = read_text("Notice Title: ", "")
+    let body = read_text("Notice Message: ", "")
+    if len(title) == 0 or len(body) == 0:
+        print("  [Error] Title and message cannot be empty.")
+        return
+    let nid = next_id("notice", "NTC")
+    Database.insert(db, "notices", { "id": nid, "date": get_today_hint(), "title": title, "body": body })
+    print("  [OK] Notice posted: " + nid)
+
+fn menu_notices():
+    while true:
+        print_banner("MODULE 7: NOTICE BOARD")
+        print("  1. View All Notices")
+        print("  2. Post New Notice")
+        print("  0. Back to Main Menu")
+        let ch = read_text("\nSelect option [0-2]: ", "0")
+        if ch == "1":
+            view_notices()
+        elif ch == "2":
+            post_notice()
+        elif ch == "0":
+            return
+        else:
+            print("  [Invalid] Please choose 0-2.")
+
+fn show_dashboard():
+    print_banner("SCHOOL ANALYTICS DASHBOARD")
+    let students = Database.find(db, "students", {})
+    let teachers = Database.find(db, "teachers", {})
+    let courses = Database.find(db, "courses", {})
+    let att_rows = Database.find(db, "attendance", {})
+    let grade_rows = Database.find(db, "grades", {})
+    let fee_rows = Database.find(db, "fees", {})
+
+    let present = 0
+    for a in att_rows:
+        if str(a["status"]) == "P":
+            present = present + 1
+
+    let total_due = 0
+    let total_paid = 0
+    let total_rem = 0
+    for f in fee_rows:
+        total_due = total_due + int(f["total_due"])
+        total_paid = total_paid + int(f["paid"])
+        total_rem = total_rem + int(f["remaining"])
+
+    let total_pct = 0
+    let passed = 0
+    for g in grade_rows:
+        let pct = int(g["percentage"])
+        total_pct = total_pct + pct
+        if pct >= 40:
+            passed = passed + 1
+
+    print("  Total Students      : " + str(len(students)))
+    print("  Total Teachers      : " + str(len(teachers)))
+    print("  Total Courses       : " + str(len(courses)))
+    print("  Attendance Rate     : " + str(pct_from_ratio(present, len(att_rows))) + "% (" + str(present) + "/" + str(len(att_rows)) + ")")
+    if len(grade_rows) > 0:
+        print("  Average Exam Score  : " + str(Math.round(float(total_pct) / float(len(grade_rows)))) + "%")
+        print("  Exam Pass Rate      : " + str(pct_from_ratio(passed, len(grade_rows))) + "%")
+    print("  Total Fee Billed    : Rs. " + str(total_due))
+    print("  Total Fee Collected : Rs. " + str(total_paid) + " (" + str(pct_from_ratio(total_paid, total_due)) + "%)")
+    print("  Total Fee Pending   : Rs. " + str(total_rem))
+
+fn export_json_backup():
+    print_banner("EXPORT JSON BACKUP")
+    let out_path = read_text("Backup filename [school_backup.json]: ", "school_backup.json")
+    let payload = {
+        "exported_on": get_today_hint(),
+        "students": Database.find(db, "students", {}),
+        "teachers": Database.find(db, "teachers", {}),
+        "courses": Database.find(db, "courses", {}),
+        "enrollments": Database.find(db, "enrollments", {}),
+        "attendance": Database.find(db, "attendance", {}),
+        "grades": Database.find(db, "grades", {}),
+        "fees": Database.find(db, "fees", {}),
+        "notices": Database.find(db, "notices", {})
+    }
+    let json_text = Json.pretty(payload)
+    File.write(out_path, json_text)
+    print("  [OK] Full school database exported to: " + out_path + " (" + str(len(json_text)) + " bytes)")
+
+fn show_proof_status():
+    print_banner("LEAN 4 MATHEMATICAL PROOF STATUS")
+    let rules_src = "
+intent calc_remaining_fee(due_amount: Int, payment: Int) -> Int:
+    require due_amount >= 0
+    require payment > 0
+    require payment <= due_amount
+    ensure result >= 0
+    ensure result == due_amount - payment
+    return due_amount - payment
+
+intent calc_net_tuition(tuition: Int, discount: Int) -> Int:
+    require tuition >= 0
+    require discount >= 0
+    require discount <= tuition
+    ensure result >= 0
+    ensure result <= tuition
+    return tuition - discount
+
+intent calc_late_fee_total(base_fee: Int, late_days: Int) -> Int:
+    require base_fee >= 0
+    require late_days >= 0
+    ensure result >= base_fee
+    ensure result <= base_fee + 2000
+    let fine = late_days * 100
+    if fine > 2000:
+        return base_fee + 2000
+    return base_fee + fine
+
+intent calc_total_marks_3(m1: Int, m2: Int, m3: Int) -> Int:
+    require m1 >= 0
+    require m1 <= 100
+    require m2 >= 0
+    require m2 <= 100
+    require m3 >= 0
+    require m3 <= 100
+    ensure result >= 0
+    ensure result <= 300
+    return m1 + m2 + m3
+
+intent classify_grade_code(pct: Int) -> Int:
+    require pct >= 0
+    require pct <= 100
+    ensure result >= 0
+    ensure result <= 5
+    if pct >= 90:
+        return 5
+    if pct >= 80:
+        return 4
+    if pct >= 70:
+        return 3
+    if pct >= 60:
+        return 2
+    if pct >= 40:
+        return 1
+    return 0
+
+intent safe_available_seats(capacity: Int, enrolled: Int) -> Int:
+    require capacity >= 0
+    require enrolled >= 0
+    require enrolled <= capacity
+    ensure result >= 0
+    ensure result == capacity - enrolled
+    return capacity - enrolled
+"
+    if Proof.lean_available():
+        let opt = Proof.optimize_report(rules_src)
+        print("  Lean 4 Kernel Approved  : " + str(opt["verified"]))
+        print("  Theorems Proved         : " + str(opt["theorems_proved"]))
+        print("  Ensure Checks Stripped  : " + str(opt["ensure_checks_eliminated"]))
+        print("  Bytecode Saved (bytes)  : " + str(opt["bytes_saved"]) + " (" + str(opt["baseline_bytecode_bytes"]) + " -> " + str(opt["optimized_bytecode_bytes"]) + ")")
+        print("  Proof Cache Hit         : " + str(opt["cache_hit"]))
+        print("  Certificate SHA-256     : " + str(opt["certificate_sha256"]))
+    else:
+        print("  [Info] Lean 4 binary not installed on this machine.")
+
+// ==============================================================================
+// 11. MAIN INTERACTIVE CLI LOOP
+// ==============================================================================
+
+fn main():
+    let seeded = seed_demo_data_if_empty()
+    print_banner("AETHER SCHOOL MANAGEMENT SYSTEM (CLI)")
+    print("  Database : " + DB_PATH + " (WAL-backed persistent storage)")
+    if seeded:
+        print("  Status   : First run detected — demo school data loaded!")
+    else:
+        print("  Status   : Existing school database loaded.")
+    if Proof.lean_available():
+        print("  Security : Lean 4 Proof-Guided Optimization ACTIVE")
+
+    let empty_streak = 0
+    while true:
+        print_banner("MAIN MENU")
+        print("  1. Students Management      (Add / List / Search / Update / Delete / Profile)")
+        print("  2. Teachers Management      (Add / List / Delete)")
+        print("  3. Courses & Enrollment     (Courses / Seats / Enroll / Roster)")
+        print("  4. Attendance Management    (Single / Bulk / Full Report)")
+        print("  5. Exams & Report Cards     (Marks / Report Card / Leaderboard)")
+        print("  6. Fee Management & Finance (Vouchers / Pay Fee / Defaulters)")
+        print("  7. Notice Board             (View / Post Notices)")
+        print("  8. Dashboard & Analytics    (Live School KPIs)")
+        print("  9. Export JSON Backup       (Save Full Backup File)")
+        print(" 10. Lean 4 Proof Status      (Verify Mathematical Rules)")
+        print("  0. Save & Exit")
+
+        let choice = input("\nEnter choice [0-10]: ").trim()
+        if len(choice) == 0:
+            empty_streak = empty_streak + 1
+            if empty_streak >= 3:
+                print("\n[EOF detected] Saving database and exiting...")
+                break
+            continue
+        empty_streak = 0
+
+        if choice == "1":
+            menu_students()
+        elif choice == "2":
+            menu_teachers()
+        elif choice == "3":
+            menu_courses()
+        elif choice == "4":
+            menu_attendance()
+        elif choice == "5":
+            menu_exams()
+        elif choice == "6":
+            menu_fees()
+        elif choice == "7":
+            menu_notices()
+        elif choice == "8":
+            show_dashboard()
+        elif choice == "9":
+            export_json_backup()
+        elif choice == "10":
+            show_proof_status()
+        elif choice == "0" or choice.lower() == "q" or choice.lower() == "exit" or choice.lower() == "quit":
+            break
+        else:
+            print("  [Invalid] Please enter a number from 0 to 10.")
+
+    Database.compact(db)
+    Database.close(db)
+    print("\nDatabase compacted & saved to " + DB_PATH + ". Goodbye!")
+
+main()

@@ -4,7 +4,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub fn run_script(file: Option<&str>, jit: bool) -> Result<(), String> {
+pub fn run_script(file: Option<&str>, jit: bool, verified: bool) -> Result<(), String> {
     let target = match file {
         Some(f) => PathBuf::from(f),
         None => {
@@ -24,15 +24,44 @@ pub fn run_script(file: Option<&str>, jit: bool) -> Result<(), String> {
         .map_err(|e| format!("Failed to read '{}': {}", target.display(), e))?;
 
     if jit {
-        let prog = aether::syntax::parse(&src).map_err(|(e, span)| {
+        let raw_prog = aether::syntax::parse(&src).map_err(|(e, span)| {
             aether::syntax::diagnostics::render_diagnostic_snippet(
                 &src, span.line, span.col, &e, None,
             )
         })?;
+        let proof_ctx = aether::vm::lean_bridge::prove_program_for_optimizer(&raw_prog, verified)?;
+        let (prog, stats) = aether::vm::optimizer::optimize_program_with_proofs(
+            &raw_prog,
+            &proof_ctx.proved_functions,
+        );
+        if verified {
+            println!(
+                "[AETHER Lean 4 Proof-Guided JIT] proved={} theorems, stripped={} ensure checks, pruned={} dead branches (cache_hit={}, cert=sha256:{})",
+                proof_ctx.theorems_proved,
+                stats.ensure_checks_eliminated,
+                stats.proof_dead_branches_eliminated,
+                proof_ctx.cache_hit,
+                &proof_ctx.certificate_sha256[..proof_ctx.certificate_sha256.len().min(16)]
+            );
+        }
         let mut compiler = aether::codegen::cranelift_backend::CraneliftCompiler::new()?;
         return compiler.compile_and_run(&prog).map(|val| {
             println!("JIT Result: {}", val);
         });
+    }
+
+    if verified {
+        let (_val, proof_ctx, stats) = aether::vm::run_source_verified(&src)
+            .map_err(|e| format_error_with_source(&src, &e))?;
+        println!(
+            "[AETHER Lean 4 Proof-Guided VM] proved={} theorems, stripped={} ensure checks, pruned={} dead branches (cache_hit={}, cert=sha256:{})",
+            proof_ctx.theorems_proved,
+            stats.ensure_checks_eliminated,
+            stats.proof_dead_branches_eliminated,
+            proof_ctx.cache_hit,
+            &proof_ctx.certificate_sha256[..proof_ctx.certificate_sha256.len().min(16)]
+        );
+        return Ok(());
     }
 
     aether::vm::run_source(&src)
@@ -40,8 +69,8 @@ pub fn run_script(file: Option<&str>, jit: bool) -> Result<(), String> {
         .map_err(|e| format_error_with_source(&src, &e))
 }
 
-pub fn run_jit(file: &str) -> Result<(), String> {
-    run_script(Some(file), true)
+pub fn run_jit(file: &str, verified: bool) -> Result<(), String> {
+    run_script(Some(file), true, verified)
 }
 
 pub fn run_repl() -> Result<(), String> {
