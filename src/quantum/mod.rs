@@ -169,13 +169,12 @@ impl QuantumRegister {
             return Err(QuantumError::IndexOutOfBounds(qubit, self.num_qubits));
         }
 
-        let size = self.state.len();
         let mask = 1 << qubit;
         let mut p0 = 0.0;
 
-        for i in 0..size {
+        for (i, amplitude) in self.state.iter().enumerate() {
             if (i & mask) == 0 {
-                p0 += self.state[i].norm_sq();
+                p0 += amplitude.norm_sq();
             }
         }
 
@@ -189,15 +188,13 @@ impl QuantumRegister {
         let outcome = if r < p0 { 0 } else { 1 };
 
         // Collapse wave function
-        for i in 0..size {
+        for (i, amplitude) in self.state.iter_mut().enumerate() {
             if outcome == 0 {
                 if (i & mask) != 0 {
-                    self.state[i] = Complex::zero();
+                    *amplitude = Complex::zero();
                 }
-            } else {
-                if (i & mask) == 0 {
-                    self.state[i] = Complex::zero();
-                }
+            } else if (i & mask) == 0 {
+                *amplitude = Complex::zero();
             }
         }
 
@@ -205,9 +202,9 @@ impl QuantumRegister {
         let p_outcome = if outcome == 0 { p0 } else { 1.0 - p0 };
         if p_outcome > 0.0 {
             let norm = p_outcome.sqrt();
-            for i in 0..size {
-                self.state[i].re /= norm;
-                self.state[i].im /= norm;
+            for amplitude in &mut self.state {
+                amplitude.re /= norm;
+                amplitude.im /= norm;
             }
         }
 
