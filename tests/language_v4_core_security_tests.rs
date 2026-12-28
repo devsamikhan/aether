@@ -153,3 +153,85 @@ f"{result}:{stale_caught}"
     let res = execute_source(src).expect("Execution failed");
     assert_eq!(res, Value::string("150:true"));
 }
+
+#[test]
+fn test_sandbox_network_escape_blocked() {
+    // Regression: allow_net=false must block every network native, not just
+    // Http.get. Port 9/discard on loopback: policy must reject before any
+    // socket is touched, so these never actually connect.
+    let src = r#"
+let blocked = 0
+try { Security.sandbox("Http.get('http://127.0.0.1:9/')", {"fuel": 50000, "allow_net": false}) } catch as err { blocked += 1 }
+try { Security.sandbox("Http.post('http://127.0.0.1:9/', 'x')", {"fuel": 50000, "allow_net": false}) } catch as err { blocked += 1 }
+try { Security.sandbox("Http.listen(0)", {"fuel": 50000, "allow_net": false}) } catch as err { blocked += 1 }
+try { Security.sandbox("WebSocket.connect('ws://127.0.0.1:9/')", {"fuel": 50000, "allow_net": false}) } catch as err { blocked += 1 }
+try { Security.sandbox("Rpc.client_connect(9)", {"fuel": 50000, "allow_net": false}) } catch as err { blocked += 1 }
+try { Security.sandbox("Actor.cluster_listen(0)", {"fuel": 50000, "allow_net": false}) } catch as err { blocked += 1 }
+let sb = Sandbox.run("Http.get('http://127.0.0.1:9/')", {"net": false})
+f"{blocked}:{sb['ok']}"
+"#;
+    let res = execute_source(src).expect("Execution failed");
+    assert_eq!(res, Value::string("6:false"));
+}
+
+#[test]
+fn test_nested_sandbox_cannot_escalate_network_or_env() {
+    // A sandbox inside a sandbox must not regain capabilities by asking:
+    // requested allow_net/allow_env are intersected with the parent policy.
+    let src = r#"
+let net_blocked = false
+try {
+    Security.sandbox("Http.get('http://127.0.0.1:9/')", {"fuel": 50000, "allow_net": true})
+} catch as err { net_blocked = true }
+let env_blocked = false
+try {
+    Security.sandbox("Sys.env('HOME')", {"fuel": 50000, "allow_env": true})
+} catch as err { env_blocked = true }
+f"{net_blocked}:{env_blocked}"
+"#;
+    let res = aether::vm::run_source_sandboxed(
+        src,
+        aether::vm::security::SecurityPolicy::strict_sandbox(200_000),
+    )
+    .expect("Execution failed");
+    assert_eq!(res, Value::string("true:true"));
+}
+
+#[test]
+fn test_sandbox_env_leak_blocked_but_host_env_works() {
+    std::env::set_var("AETHER_TEST_SECRET_XYZ", "s3cr3t-value");
+    let src = r#"
+let host_val = Sys.env("AETHER_TEST_SECRET_XYZ")
+let blocked = false
+try {
+    Security.sandbox("Sys.env('AETHER_TEST_SECRET_XYZ')", {"fuel": 5000})
+} catch as err { blocked = true }
+let allowed = Security.sandbox("Sys.env('AETHER_TEST_SECRET_XYZ')", {"fuel": 5000, "allow_env": true})
+f"{host_val}:{blocked}:{allowed}"
+"#;
+    let res = execute_source(src).expect("Execution failed");
+    std::env::remove_var("AETHER_TEST_SECRET_XYZ");
+    assert_eq!(res, Value::string("s3cr3t-value:true:s3cr3t-value"));
+}
+
+#[test]
+fn test_random_hex_uses_os_csprng_shape_and_uniqueness() {
+    // 32-byte tokens: correct length/hex alphabet, and consecutive calls
+    // differ (a time+counter hash would also differ, so this guards shape
+    // and non-degeneracy; the CSPRNG source is random_bytes()/dev/urandom).
+    let a = aether::vm::crypto::random_hex(32).expect("CSPRNG failed");
+    let b = aether::vm::crypto::random_hex(32).expect("CSPRNG failed");
+    assert_eq!(a.len(), 64);
+    assert!(a
+        .chars()
+        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    assert_ne!(a, b);
+    assert_eq!(aether::vm::crypto::random_bytes(16).unwrap().len(), 16);
+    let src = r#"
+let t1 = Crypto.random_hex(16)
+let t2 = Crypto.random_hex(16)
+f"{len(t1)}:{t1 != t2}"
+"#;
+    let res = execute_source(src).expect("Execution failed");
+    assert_eq!(res, Value::string("32:true"));
+}
