@@ -47,8 +47,8 @@ fn test_compute_parallel_vector_add_and_fma() {
     .unwrap();
 
     let out_guard = buf_out.lock().unwrap();
-    for i in 0..n {
-        assert_eq!(out_guard.data[i], (i * 3) as f64);
+    for (i, &value) in out_guard.data.iter().enumerate() {
+        assert_eq!(value, (i * 3) as f64);
     }
     drop(out_guard);
 
@@ -64,9 +64,9 @@ fn test_compute_parallel_vector_add_and_fma() {
     .unwrap();
 
     let out_guard2 = buf_out.lock().unwrap();
-    for i in 0..n {
+    for (i, &value) in out_guard2.data.iter().enumerate() {
         let expected = (i as f64) * ((i * 2) as f64) + 10.0;
-        assert_eq!(out_guard2.data[i], expected);
+        assert_eq!(value, expected);
     }
 }
 
