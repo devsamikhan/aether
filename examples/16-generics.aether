@@ -1,3 +1,14 @@
-intent GenericsDemo {
-    // Generics type variables
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# AETHER is dynamically typed, so one function works for every element
+# type -- the practical equivalent of the old generics stub.
+fn first(items):
+    return items[0]
+
+fn identity(value):
+    return value
+
+println(first([10, 20, 30]), first(["a", "b"]), identity(2.5))
+assert(first([10, 20]) == 10)
+assert(first(["a", "b"]) == "a")

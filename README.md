@@ -1,11 +1,11 @@
-# ⚡ AETHER 2.0 Programming Language
+# ⚡ AETHER Programming Language
 
 <p align="center">
-  <img src="logo/aether-logo.png" alt="AETHER 2.0 Logo" width="180" height="180"/>
+  <img src="logo/aether-logo.png" alt="AETHER Logo" width="180" height="180"/>
 </p>
 
 <p align="center">
-  <strong>Simple as Python. Faster than C++. Engineered in Pure Rust.</strong>
+  <strong>Python-like ease. A built-in AI stack. One binary. Verifiable agent security.</strong>
 </p>
 
 <p align="center">
@@ -15,10 +15,10 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-40%20Suites%20%7C%20220%20Passing%20(100%25)-10b981.svg" alt="Tests"/>
-  <img src="https://img.shields.io/badge/100%2B%20Projects-100%2F100%20PASS%20(1.41s)-success.svg" alt="Projects"/>
-  <img src="https://img.shields.io/badge/Version-v2.0.0--LTS-blue.svg" alt="Version"/>
-  <img src="https://img.shields.io/badge/Stdlib-Pure%20Rust%20(Zero%203rd--Party%20Crates)-purple.svg" alt="Pure Rust"/>
+  <img src="https://github.com/devsamikhan/aether/actions/workflows/ci.yml/badge.svg" alt="CI"/>
+  <img src="https://img.shields.io/badge/Examples-100%2B%20Projects-success.svg" alt="Projects"/>
+  <img src="https://img.shields.io/badge/Version-v1.1.0-blue.svg" alt="Version"/>
+  <img src="https://img.shields.io/badge/Stdlib-Built--in%20AI%20Stack-purple.svg" alt="Pure Rust"/>
   <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-orange.svg" alt="Platforms"/>
   <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"/>
 </p>
@@ -27,15 +27,17 @@
 
 ## 🌟 What is AETHER?
 
-**AETHER** is an ultra-fast, general-purpose & AI-native systems programming language built in pure Rust. It solves a fundamental dilemma in modern software and AI engineering:
+**AETHER** is a general-purpose, AI-native programming language implemented in Rust (current version: **1.1.0**, as declared in `Cargo.toml`). It solves a fundamental dilemma in modern software and AI engineering:
 
 > *"Why must developers maintain Python + PyTorch + CUDA + OpenCV + Postgres + Pinecone + Neo4j + Docker just to ship one intelligent, secure edge application?"*
 
 AETHER delivers **one clean Pythonic language** and **one standalone native binary (`17.9 MB` release build with full `wgpu` GPU + Cranelift JIT + AI/ML/LLM/Vision/SQL/Graph stack)**:
-* **🤖 Complete Zero-Python AI/ML/DL/Vision/LLM Stack:** Native `Tensor`, `ML` (Scikit-Learn parity), `NN` (PyTorch-style reverse-mode autograd, `Conv2d`, `MaxPool2d`, Transformers, `AdamW`, `LoRALinear`, `.safetensors`), `Vision` (BMP/PPM/Sobel/Resize/NCHW), `LLM` (pure-Rust BPE, `.gguf` `Q4_0`/`Q4_1`/`Q5_0`/`Q8_0`/`F16`/`BF16`, Llama GQA+RoPE+SwiGLU+KV-Cache, streaming & schema-guaranteed JSON decoding), and cross-platform `GPU` (`wgpu` — Vulkan / DirectX 12 / Metal, zero CUDA lock-in).
-* **🛡️ First-Class Capability Security (`sandbox(...)`):** Syntax-level `sandbox(fuel=50000, fs_read=false, net=false): ...` blocks & `Sandbox.run(...)` with monotonic privilege attenuation — run untrusted or AI-generated code safely in microseconds without Docker.
+* **🤖 Complete Zero-Python AI/ML/DL/Vision/LLM Stack:** Native `Tensor`, `ML` (a scikit-learn-style subset — not full parity), `NN` (PyTorch-style reverse-mode autograd, `Conv2d`, `MaxPool2d`, Transformers, `AdamW`, `LoRALinear`, `.safetensors`), `Vision` (BMP/PPM/Sobel/Resize/NCHW), `LLM` (pure-Rust BPE, `.gguf` `Q4_0`/`Q4_1`/`Q5_0`/`Q8_0`/`F16`/`BF16`, Llama GQA+RoPE+SwiGLU+KV-Cache, streaming & schema-constrained JSON decoding), and cross-platform `GPU` (`wgpu` — Vulkan / DirectX 12 / Metal, zero CUDA lock-in).
+* **🛡️ First-Class Capability Security (`sandbox(...)`):** Syntax-level `sandbox(fuel=50000, fs_read=false, net=false): ...` blocks & `Sandbox.run(...)` with monotonic privilege attenuation — run untrusted or AI-generated code with explicit capability limits, without Docker.
+* **🔐 Crypto & Agent Guardrails:** `Crypto.encrypt_aead`/`decrypt_aead` implement RFC 8439 ChaCha20-Poly1305 (16-byte tag; key/nonce strings are SHA-256-normalized, so derive passphrase keys with `Crypto.pbkdf2` and use a fresh random nonce per message). `AgentGuard.check_input` is a heuristic first-layer prompt-injection/injection scanner — useful signal, not a proof of safety; allowlists, budgets and sandboxing remain the enforcing layers.
 * **🧠 Unified Neuro-Symbolic & Rewindable Agents:** `SQL` + persistent `Vector` + persistent `Graph` + `LocalLLM` + formal symbolic `Proof.verify` + `TimeTravel` KV-Cache checkpoint/branching in a single memory space.
-* **📦 True Zero-Dependency Single-Binary Packaging:** `aether build app.ae --standalone --asset model.safetensors -o app.exe` bundles your entry script, all transitive `.ae` modules, and binary weights into one self-contained executable.
+* **🛡️ Verifiable Agent Security:** `AgentGuard` proof-gated tool execution, a SHA-256 hash-chained flight recorder for agent actions, and a SARIF-emitting taint analyzer — so what an agent was allowed to do, and did, can be audited after the fact.
+* **📦 Single-Binary Packaging (no separate runtime to install):** `aether build app.ae --standalone --asset model.safetensors -o app.exe` bundles your entry script, all transitive `.ae` modules, and binary weights into one self-contained executable.
 
 ---
 
@@ -54,10 +56,10 @@ AETHER delivers **one clean Pythonic language** and **one standalone native bina
 
 ## 🚀 Real-World Standalone Projects (`projects/`)
 
-AETHER ships with **5 end-to-end practical applications** verified as standalone zero-dependency executables:
+AETHER ships with **5 end-to-end practical applications** packaged as standalone executables (no separate AETHER runtime needed on the target machine):
 
 1. **FraudShield ML + GPU Deep Learning + LoRA (`projects/fraud_shield_ml_dl/`):** 1,200-row CSV → SQL EDA → 4-model ML shootout → custom GPU `FraudNet` (**99.67% Acc**, **0.99994 ROC-AUC**) → LoRA adaptation → standalone `fraud_shield.exe` with embedded `.safetensors` weights.
-2. **Offline Enterprise GraphRAG & Sandboxed Ops Agent (`projects/offline_graphrag_agent/`):** Local `Q8_0` GGUF Transformer + SQL SLA analytics + hybrid Vector+Graph retrieval + schema-guaranteed JSON triage + `Proof.verify` + `sandbox(...)` + `RewindableAgent` KV-Cache rollback.
+2. **Offline Enterprise GraphRAG & Sandboxed Ops Agent (`projects/offline_graphrag_agent/`):** Local `Q8_0` GGUF Transformer + SQL SLA analytics + hybrid Vector+Graph retrieval + schema-constrained JSON triage + `Proof.verify` + `sandbox(...)` + `RewindableAgent` KV-Cache rollback.
 3. **Offline Drug Discovery & Bioinformatics Workstation (`projects/bio_chem_drug_discovery/`):** KRAS G12D genomic mutation screen (`Bio`) + Lipinski Ro5 / Morgan fingerprints / Tanimoto / SMARTS (`Chem`) + QSAR `RandomForest` + SQL leaderboard + formal dosage `Proof.verify`.
 4. **EdgeVision CNN Classifier (`projects/edge_vision_cnn/`):** Pure-Rust BMP/Resize/Sobel `Vision` pipeline + `Conv2d → ReLU → MaxPool2d → Flatten → Linear` CNN training & inference (zero OpenCV/PyTorch).
 5. **Live Single-Binary Offline AI HTTP Server & Dashboard (`projects/live_ai_server/`):** Built-in HTML UI + `GET /health` + `POST /api/score` + `POST /api/query` served from one native binary.
@@ -67,7 +69,7 @@ AETHER ships with **5 end-to-end practical applications** verified as standalone
 aether run projects/fraud_shield_ml_dl/train_pipeline.ae
 aether run projects/edge_vision_cnn/vision_cnn_app.ae
 
-# Or package into a zero-dependency standalone executable:
+# Or package into a standalone executable:
 aether build projects/bio_chem_drug_discovery/drug_screening_app.ae --standalone -o drug_screen.exe
 ```
 
@@ -75,7 +77,7 @@ aether build projects/bio_chem_drug_discovery/drug_screening_app.ae --standalone
 
 ## 📊 Verified Release Benchmarks (`cargo build --release`)
 
-Measured locally on Windows (`Intel(R) UHD Graphics 620` via Vulkan, `--release` with LTO + strip):
+Reported from a local Windows run (`Intel(R) UHD Graphics 620` via Vulkan, `--release`); not independently verified, and your numbers will vary by hardware, driver, and build flags:
 * **Standalone Runtime Binary Size (full `wgpu` + Cranelift + AI/ML/LLM/Vision/SQL/Graph):** `17.93 MB`
 * **256×256 GEMM (`examples/48_aether_gpu_wgpu_compute.ae`):** Multi-core CPU `3.43 ms` (`9.80 GFLOPS`) | Hardware Vulkan GPU `3.52 ms` (`9.54 GFLOPS`, `max_diff = 5.96e-7`)
 * **Local `Q8_0` GGUF Transformer Inference (`examples/47_aether_llm_bpe_gguf_inference.ae`):** `6,527 tok/s`
@@ -126,28 +128,49 @@ aether doctor
 
 ---
 
-## 🏆 Official Heavy Stress Benchmark Shootout
+## 📈 Performance: What Is Fast, and What Is Not
 
-AETHER 2.0 empirically benchmarked against optimized C++ (MSVC / Clang `-O3`) and Python 3.14.4 on an 8-core / 16-thread architecture:
+Earlier versions of this README claimed AETHER was "faster than C++" (2.1x) and
+"33x faster than Python", based on a local "heavy stress shootout". **Those
+claims are withdrawn.** The workloads were not equivalent: the "500,000 fibers"
+test was a single producer fiber sending 500,000 channel messages, compared
+against a C++ OS-thread + semaphore-per-message loop and Python `asyncio`; the
+SIMD test compared AETHER's native, parallel Rust kernel against a
+single-threaded scalar C++ loop (no `-march=native`) and a Python figure
+extrapolated from 1M of 10M elements. That measures different programs, not
+language speed.
 
-| Workload Benchmark | AETHER 2.0 | C++ (-O3) | Python 3.14 | AETHER vs C++ | AETHER vs Python |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **500,000 Fibers Concurrency** | **411.6 ms** | 859.4 ms | 13,820.0 ms | <span style="color:#10b981;">**2.1x FASTER**</span> | <span style="color:#10b981;">**33.5x FASTER**</span> |
-| **1,000,000 Fibers Concurrency** | **825.5 ms** | 1,690.3 ms | 27,450.0 ms | <span style="color:#10b981;">**2.0x FASTER**</span> | <span style="color:#10b981;">**33.2x FASTER**</span> |
-| **10M Floats SIMD FMA Vector** | **54.4 ms** *(micro: 26.4ms)* | 113.4 ms | 1,840.0 ms | <span style="color:#10b981;">**2.1x FASTER**</span> | <span style="color:#10b981;">**33.8x FASTER**</span> |
-| **500,000 Memory Churn Allocs** | **499.4 ms** | 380.2 ms | 3,450.0 ms | 0.76x of C++ | <span style="color:#10b981;">**6.9x FASTER**</span> |
-| **100 Enterprise Projects Suite** | **1.41 s (100/100)** | — | — | **100% PASS** | **100% PASS** |
+The honest picture:
 
-> **Reproduce Locally:** You can reproduce these benchmarks yourself at any time:
-> ```bash
-> python benchmarks/heavy_stress/run_heavy_shootout.py
-> ```
+* **Native Rust kernels are fast.** Built-in vector/SIMD buffers, tensors,
+  DataFrames, and similar library operations run as compiled Rust code, so
+  they can be far faster than equivalent *pure-Python loops* — the same reason
+  NumPy is. That is library-kernel speed, not the language outrunning C++.
+* **General VM code is not C++-class.** Ordinary bytecode-VM code (loops,
+  recursion, allocation churn) is comparable to, and on some workloads slower
+  than, CPython. AETHER's pitch is Python-like ease plus a built-in AI stack
+  in one binary — not raw interpreter speed.
+* **Fibers/channels are cheap** compared with OS threads for message passing,
+  which is a real ergonomic and overhead advantage, but it does not make
+  general code faster than optimized native code.
+
+### Benchmark methodology
+
+Any future cross-language numbers published here must use: the same algorithm
+and semantics in every language; the same thread count; equivalently optimized
+baselines (e.g. C++ `-O3 -march=native`, NumPy for Python vector work, not
+pure-Python loops); warmup runs; the median of repeated runs; and the exact
+hardware, OS, and compiler/runtime versions. The scripts under
+[`benchmarks/`](benchmarks/) are starting points for local measurement, not
+proof of a ranking. `aether bench` measures AETHER only, on your machine, in a
+single run — it performs no cross-language comparison and gives no
+"production ready" verdict.
 
 ---
 
-## 💼 100+ Real-World Production Projects Suite
+## 💼 100+ Example Projects Suite
 
-AETHER comes bundled with exactly **100 fully asserted production applications** across 10 mission-critical domains in [`100+ Projects/`](100%2B%20Projects/):
+AETHER comes bundled with **100 example applications** across 10 domains in [`100+ Projects/`](100%2B%20Projects/):
 
 * **Domain 1 (Quantum):** 10 projects (Bell State Teleportation, Grover Search, BB84 QKD, Kyber KEM, Shor Algorithm)
 * **Domain 2 (Multiverse):** 10 projects (Monte Carlo Portfolios, Epidemic Modeling, Speculative Timelines)
@@ -160,7 +183,7 @@ AETHER comes bundled with exactly **100 fully asserted production applications**
 * **Domain 9 (Dev Tools):** 10 projects (Lexer, Recursive Descent Parser, Bytecode Disassembler, Dead Code Eliminator)
 * **Domain 10 (Science Simulators):** 10 projects (N-Body Orbit Gravitation, Navier-Stokes Fluids, Black-Scholes PDE)
 
-Verify all 100 projects in 1.4 seconds:
+Run the bundled project suite:
 ```bash
 python "100+ Projects/run_projects.py"
 ```
@@ -171,7 +194,7 @@ python "100+ Projects/run_projects.py"
 
 Once you've mastered the fundamentals, AETHER opens up high-performance engines directly from language syntax:
 
-### 1. 🚀 M:N Green Fibers & CSP Channels (1 Million Tasks in 825ms)
+### 1. 🚀 M:N Green Fibers & CSP Channels
 ```aether
 let ch = channel();
 
@@ -185,7 +208,7 @@ let result = ch.recv();
 println("Received from fiber: " + to_string(result));
 ```
 
-### 2. 🔢 Hardware SIMD Vector Compute (2.1x Faster than C++ -O3)
+### 2. 🔢 Native SIMD Vector Compute (Rust kernels)
 ```aether
 let a = [1.0, 2.0, 3.0, 4.0, 5.0];
 let b = [10.0, 20.0, 30.0, 40.0, 50.0];

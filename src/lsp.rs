@@ -259,7 +259,7 @@ impl AetherLanguageServer {
                 Secures autonomous AI agents with Lean 4 policy approval, prompt-injection defense, tool allowlists, budgets, and tamper-evident SHA-256 logs:\n\
                 * `AgentGuard.new(name, allowed_tools?, max_calls?)`: Creates a guarded agent\n\
                 * `AgentGuard.attach_lean_policy(guard, intent_src)`: Requires Lean 4 kernel approval before tool execution\n\
-                * `AgentGuard.check_input(text)`: Scans untrusted prompts for injection/SQLi/traversal\n\
+                * `AgentGuard.check_input(text)`: Heuristic first-layer scan of untrusted prompts for injection/SQLi/traversal (not a proof of safety)\n\
                 * `AgentGuard.execute_tool(guard, tool, payload)`: Evaluates, enforces, and logs action\n\
                 * `AgentGuard.verify_ledger(guard)`: Cryptographically verifies SHA-256 flight chain"
                     .to_string(),

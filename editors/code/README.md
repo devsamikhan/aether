@@ -1,6 +1,6 @@
-# AETHER 2.0 Language Support for Visual Studio Code & Cursor
+# AETHER Language Support for Visual Studio Code & Cursor
 
-Official Visual Studio Code extension providing rich language intelligence, syntax highlighting, snippets, and diagnostics for the **AETHER 2.0** programming language.
+Official Visual Studio Code extension providing rich language intelligence, syntax highlighting, snippets, and diagnostics for the **AETHER** programming language.
 
 ## 🚀 Features
 
@@ -22,4 +22,4 @@ Or run the AETHER toolchain command:
 aether install --vscode
 ```
 
-Enjoy writing next-generation Intent-Driven code in AETHER 2.0!
+Enjoy writing next-generation Intent-Driven code in AETHER!

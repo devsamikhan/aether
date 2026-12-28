@@ -1,11 +1,36 @@
-intent ShorFactor {
-    fn factorize(target: Int) {
-        qubit q1;
-        qubit q2;
-        qubit q3;
-        quantum_phase_estimation(q1, q2, q3);
-        measure(q1) => p1;
-        measure(q2) => p2;
-        return (p1, p2);
-    }
-}
+# Updated to current AETHER syntax: the legacy qubit/superpose/measure DSL
+# no longer parses, so the circuit is simulated with a state vector.
+
+# Shor factoring, simplified: the quantum part finds the period of
+# f(x) = a^x mod N; here the period is found classically for N = 15, a = 2
+# (period 4), then gcd(a^(r/2) - 1, N) and gcd(a^(r/2) + 1, N) give factors.
+fn gcd(a, b):
+    while b != 0:
+        let t = a % b
+        a = b
+        b = t
+    return a
+
+fn find_period(a, n):
+    let value = 1
+    let period = 0
+    while true:
+        value = (value * a) % n
+        period += 1
+        if value == 1:
+            return period
+
+let n = 15
+let a = 2
+let period = find_period(a, n)
+let half = 1
+let i = 0
+while i < period / 2:
+    half = half * a
+    i += 1
+let factor1 = gcd(half - 1, n)
+let factor2 = gcd(half + 1, n)
+println("period of 2^x mod 15:", period)
+println("factors of 15:", factor1, "x", factor2)
+assert(period == 4)
+assert(factor1 * factor2 == 15)

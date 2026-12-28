@@ -64,5 +64,5 @@ jobs:
       - name: Run AETHER language test suites
         run: cargo run --release -- test --all
 
-      - name: Run production benchmarks
+      - name: Run local benchmarks (smoke check, AETHER-only timings)
         run: cargo run --release -- bench

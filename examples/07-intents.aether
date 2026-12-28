@@ -1,5 +1,12 @@
-intent SchemaDemo {
-    schema {
-        name: String = "aether";
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# Intents are now contract functions: require/ensure around a body.
+intent greet(name):
+    require: len(name) > 0
+    body:
+        return "Hello, " + name + "!"
+
+let message = greet("aether")
+println(message)
+assert(message == "Hello, aether!")

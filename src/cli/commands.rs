@@ -45,9 +45,27 @@ pub fn run_script(file: Option<&str>, jit: bool, verified: bool) -> Result<(), S
             );
         }
         let mut compiler = aether::codegen::cranelift_backend::CraneliftCompiler::new()?;
-        return compiler.compile_and_run(&prog).map(|val| {
-            println!("JIT Result: {}", val);
-        });
+        return match compiler.compile_and_run(&prog) {
+            Ok(val) => {
+                // Only report a result when the program actually ends in a
+                // value-producing expression. Programs ending in println
+                // previously printed a meaningless "JIT Result: 0" (the
+                // println return value), unlike the VM which prints nothing.
+                if jit_program_has_result(&prog) {
+                    println!("JIT Result: {}", val);
+                }
+                Ok(())
+            }
+            // Unsupported constructs are detected at compile time, before
+            // any JIT code runs, so falling back cannot double-print.
+            Err(e) if e.starts_with("JIT unsupported") => {
+                eprintln!("[AETHER JIT] {}; running on the VM instead.", e);
+                aether::vm::run_source(&src)
+                    .map(|_| ())
+                    .map_err(|err| format_error_with_source(&src, &err))
+            }
+            Err(e) => Err(e),
+        };
     }
 
     if verified {
@@ -71,6 +89,28 @@ pub fn run_script(file: Option<&str>, jit: bool, verified: bool) -> Result<(), S
 
 pub fn run_jit(file: &str, verified: bool) -> Result<(), String> {
     run_script(Some(file), true, verified)
+}
+
+/// True when the last executable top-level statement produces a value worth
+/// reporting as `JIT Result:` (a bare expression other than print/println,
+/// or an explicit return with a value).
+fn jit_program_has_result(prog: &aether::syntax::ast::Program) -> bool {
+    use aether::syntax::ast::{Expr, Statement};
+    for stmt in prog.statements.iter().rev() {
+        match stmt {
+            Statement::FnDef { .. } | Statement::IntentDef { .. } => continue,
+            Statement::Expr(Expr::Call(callee, _, _)) => {
+                return !matches!(
+                    callee.as_ref(),
+                    Expr::Ident(name, _) if name == "print" || name == "println"
+                );
+            }
+            Statement::Expr(_) => return true,
+            Statement::Return { value, .. } => return value.is_some(),
+            _ => return false,
+        }
+    }
+    false
 }
 
 pub fn run_repl() -> Result<(), String> {

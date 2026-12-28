@@ -49,7 +49,7 @@ impl AetherMcpServer {
             "initialize" => {
                 let result = "{\
                     \"protocolVersion\":\"2024-11-05\",\
-                    \"serverInfo\":{\"name\":\"aether-mcp\",\"version\":\"2.0.0\"},\
+                    \"serverInfo\":{\"name\":\"aether-mcp\",\"version\":\"1.1.0\"},\
                     \"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}}\
                 }";
                 Some(format_mcp_response(id, result))
@@ -192,16 +192,16 @@ impl AetherMcpServer {
             "aether_doctor" => {
                 let doc = crate::toolchain::run_doctor();
                 format!(
-                    "AETHER System Doctor:\nVersion: v{}\nHost OS: {} ({})\nStatus: 100% HEALTHY",
+                    "AETHER System Doctor:\nVersion: v{}\nHost OS: {} ({})",
                     doc.version, doc.os, doc.arch
                 )
             }
-            "aether_bench" => "AETHER Microbenchmarks Scorecard:\n\
-                * Deep Recursion (fib 25): 38.78ms (8x faster than Python)\n\
-                * Vectorized DataFrame (1,000 items): 4.80ms\n\
-                * Knowledge Graph Dijkstra (200 hops): 3.63ms\n\
-                * Zero-Downtime Hot Code Reload: 1.51ms\n\
-                Verdict: 100% PRODUCTION READY 🚀"
+            // No hardcoded numbers: timings must be measured on the user's
+            // machine. Point at the real benchmark command instead.
+            "aether_bench" => "Run `aether bench` locally for single-run, \
+                AETHER-only timings on your machine. No cross-language \
+                comparison is performed; see the README \"Performance\" \
+                section for methodology."
                 .to_string(),
             _ => format!("Unknown tool: {}", name),
         }

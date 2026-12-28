@@ -1,8 +1,31 @@
-intent PauliNot {
-    fn run() {
-        qubit q;
-        x(q);
-        measure(q) => outcome;
-        return outcome;
-    }
-}
+# Updated to current AETHER syntax: the legacy qubit/superpose/measure DSL
+# no longer parses, so the circuit is simulated with a state vector.
+
+fn probabilities(amplitudes):
+    let probs = []
+    for a in amplitudes:
+        append(probs, a * a)
+    return probs
+
+fn measure(amplitudes):
+    # Sample one basis state according to its probability.
+    let probs = probabilities(amplitudes)
+    let roll = Math.random()
+    let cumulative = 0.0
+    let i = 0
+    while i < len(probs):
+        cumulative += probs[i]
+        if roll < cumulative:
+            return i
+        i += 1
+    return len(probs) - 1
+
+# Pauli-X (quantum NOT): swaps the |0> and |1> amplitudes.
+fn pauli_x(amplitudes):
+    return [amplitudes[1], amplitudes[0]]
+
+let qubit = pauli_x([1.0, 0.0])
+println("probabilities:", probabilities(qubit))
+let outcome = measure(qubit)
+println("measured:", outcome)
+assert(outcome == 1)

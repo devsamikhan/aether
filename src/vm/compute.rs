@@ -834,8 +834,89 @@ pub fn register_compute_module(globals: &mut HashMap<String, Value>) {
         }),
     );
 
+    // 7. Compute.dot_product(a, b) -> float
+    // Additive convenience alias documented in the README: accepts two
+    // numeric arrays (e.g. Compute.dot_product([1.0, 2.0], [3.0, 4.0]))
+    // or two compute-buffer IDs, in which case it runs the existing
+    // "dot_product" dispatch kernel. Compute.dispatch is unchanged.
+    mod_map.insert(
+        "dot_product".to_string(),
+        Value::Native("Compute.dot_product".into(), compute_dot_product_internal),
+    );
+
     globals.insert("Compute".to_string(), Value::map(mod_map.clone()));
     globals.insert("__native_compute".to_string(), Value::map(mod_map));
+}
+
+fn extract_numeric_array(val: &Value, arg_name: &str) -> Result<Vec<f64>, String> {
+    match val {
+        Value::Array(arr) => arr
+            .lock()
+            .iter()
+            .map(|v| match v {
+                Value::Float(f) => Ok(*f),
+                Value::Int(i) => Ok(*i as f64),
+                other => Err(format!(
+                    "Compute.dot_product {} must contain only numbers, got {}",
+                    arg_name,
+                    other.type_name()
+                )),
+            })
+            .collect(),
+        other => Err(format!(
+            "Compute.dot_product {} must be an array of numbers or a buffer ID, got {}",
+            arg_name,
+            other.type_name()
+        )),
+    }
+}
+
+fn compute_dot_product_internal(args: &[Value]) -> Result<Value, String> {
+    if args.len() != 2 {
+        return Err("Compute.dot_product(a, b) requires exactly 2 arguments".into());
+    }
+
+    // Buffer-ID form: reuse the existing dispatch kernel unchanged.
+    if let (Value::Int(a_id), Value::Int(b_id)) = (&args[0], &args[1]) {
+        let a_buf = get_buffer(*a_id as u64)?;
+        let b_buf = get_buffer(*b_id as u64)?;
+        let n = {
+            let a_len = a_buf.lock().unwrap().data.len();
+            let b_len = b_buf.lock().unwrap().data.len();
+            if a_len != b_len {
+                return Err(format!(
+                    "Compute.dot_product requires equal-length inputs, got {} and {}",
+                    a_len, b_len
+                ));
+            }
+            a_len
+        };
+        let out_id = register_buffer(ComputeBuffer::zeros([1, 1, 1]));
+        let out_buf = get_buffer(out_id)?;
+        WorkGroupScheduler::dispatch(
+            "dot_product",
+            &[a_buf, b_buf],
+            &out_buf,
+            [n.max(1), 1, 1],
+            [64, 1, 1],
+            &[],
+        )?;
+        let total = out_buf.lock().unwrap().data.first().copied().unwrap_or(0.0);
+        return Ok(Value::Float(total));
+    }
+
+    // Array form, as documented in the README.
+    let a = extract_numeric_array(&args[0], "first argument")?;
+    let b = extract_numeric_array(&args[1], "second argument")?;
+    if a.len() != b.len() {
+        return Err(format!(
+            "Compute.dot_product requires equal-length inputs, got {} and {}",
+            a.len(),
+            b.len()
+        ));
+    }
+    let total: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+    Ok(Value::Float(total))
 }
 
 fn compute_dispatch_internal(args: &[Value]) -> Result<Value, String> {

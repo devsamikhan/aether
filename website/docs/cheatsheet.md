@@ -155,7 +155,7 @@ println(message);               # "Task complete!"
 
 ---
 
-## 13. Accelerated SIMD Vector Compute (2.1x Faster than C++ -O3)
+## 13. Accelerated SIMD Vector Compute (native Rust kernels)
 ```aether
 let a = [1.0, 2.0, 3.0, 4.0];
 let b = [10.0, 20.0, 30.0, 40.0];

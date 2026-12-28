@@ -1,5 +1,13 @@
-intent ErrorDemo {
-    fn run() {
-        // Error recovery
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+fn safe_divide(a, b):
+    try:
+        return a / b
+    except as err:
+        println("recovered from:", err)
+        return 0
+
+println("10 / 2 =", safe_divide(10, 2))
+println("10 / 0 =", safe_divide(10, 0))
+assert(safe_divide(10, 2) == 5)

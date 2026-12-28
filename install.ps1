@@ -1,11 +1,11 @@
 # ==============================================================================
-# AETHER 2.0 Global Toolchain Installer for Windows (PowerShell)
+# AETHER Global Toolchain Installer for Windows (PowerShell)
 # Installs standalone native binary to %USERPROFILE%\.aether\bin & configures PATH
 # Zero external installers, zero administrative privileges required.
 # ==============================================================================
 
 Write-Host "================================================================================" -ForegroundColor Cyan
-Write-Host "Installing AETHER 2.0 Programming Language Toolchain..." -ForegroundColor Cyan
+Write-Host "Installing AETHER Programming Language Toolchain..." -ForegroundColor Cyan
 Write-Host "================================================================================" -ForegroundColor Cyan
 
 $AetherHome = if ($env:AETHER_HOME) { $env:AETHER_HOME } else { "$env:USERPROFILE\.aether" }
@@ -137,7 +137,7 @@ if ($PathArray -notcontains $BinDir) {
 }
 
 Write-Host "================================================================================" -ForegroundColor Cyan
-Write-Host "AETHER 2.0 INSTALLATION COMPLETE!" -ForegroundColor Green
+Write-Host "AETHER INSTALLATION COMPLETE!" -ForegroundColor Green
 Write-Host "  Version: 1.1.0 (stable-x86_64)"
 Write-Host "  Binary:  $BinDir\aether.exe"
 Write-Host ""

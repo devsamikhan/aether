@@ -1,6 +1,10 @@
-use my_utils::log;
-intent ImportDemo {
-    fn run() {
-        log();
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# Current import syntax (replaces `use my_utils::log;`).
+import math as m
+from strings import upper
+
+println("sqrt(81) =", m.sqrt(81.0))
+println(upper("aether"))
+assert(m.sqrt(81.0) == 9.0)

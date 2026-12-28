@@ -1,6 +1,11 @@
-intent TypeDemo {
-    schema {
-        count: Int = 10;
-        active: Bool = true;
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+let count = 10          # Int
+let active = true       # Bool
+let ratio = 2.5         # Float
+let name = "aether"     # String
+println("count:", count, "active:", active, "ratio:", ratio, "name:", name)
+assert(count == 10 and active == true)
+assert(type_of(count) == "int")
+assert(type_of(ratio) == "float")

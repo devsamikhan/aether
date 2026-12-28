@@ -205,3 +205,44 @@ let maximum = parallel_max(b_sum)
         panic!("Expected array, got {:?}", res);
     }
 }
+
+#[test]
+fn test_compute_dot_product_readme_array_form() {
+    // README example: Compute.dot_product(a, b) over plain arrays.
+    let val = run_source(
+        r#"
+let a = [1.0, 2.0, 3.0, 4.0, 5.0]
+let b = [10.0, 20.0, 30.0, 40.0, 50.0]
+Compute.dot_product(a, b)
+"#,
+    )
+    .expect("Compute.dot_product array form should run");
+    assert_eq!(val, Value::Float(550.0));
+}
+
+#[test]
+fn test_compute_dot_product_buffer_form_and_dispatch_still_work() {
+    // Buffer-ID form reuses the dispatch kernel; explicit dispatch is
+    // unchanged and must keep working alongside the new alias.
+    let val = run_source(
+        r#"
+let a = Compute.create_buffer([3], [1.0, 2.0, 3.0])
+let b = Compute.create_buffer([3], [4.0, 5.0, 6.0])
+let out = Compute.create_buffer([1], [0.0])
+Compute.dispatch("dot_product", [a, b], out, [3], [64])
+let dispatched = Compute.buffer_to_array(out)[0]
+let direct = Compute.dot_product(a, b)
+dispatched + direct
+"#,
+    )
+    .expect("Compute.dot_product buffer form + dispatch should run");
+    // dot = 1*4 + 2*5 + 3*6 = 32; dispatched + direct = 64
+    assert_eq!(val, Value::Float(64.0));
+}
+
+#[test]
+fn test_compute_dot_product_rejects_mismatched_lengths() {
+    let err = run_source("Compute.dot_product([1.0, 2.0], [1.0])")
+        .expect_err("mismatched lengths must error, not truncate silently");
+    assert!(err.contains("equal-length"), "unexpected error: {err}");
+}

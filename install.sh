@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# AETHER 2.0 Global Toolchain Installer for Linux & macOS (Bash / Sh)
+# AETHER Global Toolchain Installer for Linux & macOS (Bash / Sh)
 # Installs standalone native binary to ~/.aether/bin & configures PATH
 # Zero external package managers, zero sudo / root privileges required.
 # ==============================================================================
@@ -15,7 +15,7 @@ RED='\033[0;31m'
 NC='\033[0m' # No Color
 
 echo -e "${CYAN}================================================================================${NC}"
-echo -e "${CYAN}🚀 Installing AETHER 2.0 Programming Language Toolchain...${NC}"
+echo -e "${CYAN}🚀 Installing AETHER Programming Language Toolchain...${NC}"
 echo -e "${CYAN}================================================================================${NC}"
 
 # 1. Resolve Target Directories
@@ -184,7 +184,7 @@ for PROF in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
 done
 
 echo -e "${CYAN}================================================================================${NC}"
-echo -e "${GREEN}✨ AETHER 2.0 INSTALLATION COMPLETE!${NC}"
+echo -e "${GREEN}✨ AETHER INSTALLATION COMPLETE!${NC}"
 echo -e "  Binary:  $BIN_DIR/aether"
 echo -e "  Channel: stable-${ARCH_TAG}"
 echo -e ""

@@ -1,9 +1,35 @@
-intent NoiseSim {
-    @noise_model(decoherence=0.01, gate_error=0.001)
-    fn run() {
-        qubit q;
-        hadamard(q);
-        measure(q) => outcome;
-        return outcome;
-    }
-}
+# Updated to current AETHER syntax: the legacy qubit/superpose/measure DSL
+# no longer parses, so the circuit is simulated with a state vector.
+
+fn probabilities(amplitudes):
+    let probs = []
+    for a in amplitudes:
+        append(probs, a * a)
+    return probs
+
+fn measure(amplitudes):
+    # Sample one basis state according to its probability.
+    let probs = probabilities(amplitudes)
+    let roll = Math.random()
+    let cumulative = 0.0
+    let i = 0
+    while i < len(probs):
+        cumulative += probs[i]
+        if roll < cumulative:
+            return i
+        i += 1
+    return len(probs) - 1
+
+# Noise simulation: decoherence shrinks the |1> probability of a
+# superposed qubit toward a classical mixture. (The old @noise_model
+# decorator has no current-syntax equivalent, so rates are plain values.)
+let decoherence = 0.01
+let gate_error = 0.001
+let s = 1.0 / Math.sqrt(2.0)
+let qubit = [s, s]
+let probs = probabilities(qubit)
+let noisy_p1 = probs[1] * (1.0 - decoherence) + gate_error
+println("ideal P(1):", Math.round(probs[1], 4))
+println("noisy P(1):", Math.round(noisy_p1, 4))
+assert(noisy_p1 < probs[1])
+assert(noisy_p1 > 0.49)

@@ -1,10 +1,31 @@
-intent QubitSwap {
-    fn run() {
-        qubit q1;
-        qubit q2;
-        x(q1);
-        swap(q1, q2);
-        measure(q2) => res;
-        return res;
-    }
-}
+# Updated to current AETHER syntax: the legacy qubit/superpose/measure DSL
+# no longer parses, so the circuit is simulated with a state vector.
+
+fn probabilities(amplitudes):
+    let probs = []
+    for a in amplitudes:
+        append(probs, a * a)
+    return probs
+
+fn measure(amplitudes):
+    # Sample one basis state according to its probability.
+    let probs = probabilities(amplitudes)
+    let roll = Math.random()
+    let cumulative = 0.0
+    let i = 0
+    while i < len(probs):
+        cumulative += probs[i]
+        if roll < cumulative:
+            return i
+        i += 1
+    return len(probs) - 1
+
+# SWAP gate: exchange two qubits. Basis order |00>, |01>, |10>, |11>.
+fn swap(state):
+    return [state[0], state[2], state[1], state[3]]
+
+let state = swap([0.0, 1.0, 0.0, 0.0])   # |01> -> |10>
+println("probabilities:", probabilities(state))
+let outcome = measure(state)
+println("measured basis state:", outcome)
+assert(outcome == 2)

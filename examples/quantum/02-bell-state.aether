@@ -1,10 +1,30 @@
-intent BellStateGen {
-    fn run() {
-        qubit q1;
-        qubit q2;
-        entangle(q1, q2);
-        measure(q1) => res1;
-        measure(q2) => res2;
-        return (res1, res2);
-    }
-}
+# Updated to current AETHER syntax: the legacy qubit/superpose/measure DSL
+# no longer parses, so the circuit is simulated with a state vector.
+
+fn probabilities(amplitudes):
+    let probs = []
+    for a in amplitudes:
+        append(probs, a * a)
+    return probs
+
+fn measure(amplitudes):
+    # Sample one basis state according to its probability.
+    let probs = probabilities(amplitudes)
+    let roll = Math.random()
+    let cumulative = 0.0
+    let i = 0
+    while i < len(probs):
+        cumulative += probs[i]
+        if roll < cumulative:
+            return i
+        i += 1
+    return len(probs) - 1
+
+# Bell state (|00> + |11>) / sqrt(2): Hadamard on q1, then CNOT q1 -> q2.
+let s = 1.0 / Math.sqrt(2.0)
+let state = [s, 0.0, 0.0, s]
+let probs = probabilities(state)
+println("P(00) =", Math.round(probs[0], 4), " P(11) =", Math.round(probs[3], 4))
+let outcome = measure(state)
+println("measured basis state:", outcome)
+assert(outcome == 0 or outcome == 3)   # qubits always agree

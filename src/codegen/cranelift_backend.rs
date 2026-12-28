@@ -1,6 +1,6 @@
 use cranelift_codegen::ir::{
-    condcodes::IntCC, types, AbiParam, Block as ClifBlock, BlockArg, InstBuilder, MemFlagsData,
-    Value as ClifValue,
+    condcodes::{FloatCC, IntCC},
+    types, AbiParam, Block as ClifBlock, BlockArg, InstBuilder, MemFlagsData, Value as ClifValue,
 };
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
@@ -73,6 +73,88 @@ pub extern "C" fn aether_native_time_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// VM `clock()` returns epoch *seconds* as a float; the JIT carries floats
+/// as their f64 bit pattern in an i64, so return those bits. (Previously
+/// `clock` was aliased to `time_ms`, so durations printed as huge/integer
+/// millisecond values labelled "seconds".)
+pub extern "C" fn aether_native_clock_secs() -> i64 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    secs.to_bits() as i64
+}
+
+pub extern "C" fn aether_native_print_f64(bits: i64) {
+    print!("{}", f64::from_bits(bits as u64));
+}
+
+pub extern "C" fn aether_native_println_f64(bits: i64) {
+    println!("{}", f64::from_bits(bits as u64));
+}
+
+/// Reads a NUL-terminated string produced by JIT code (string literals are
+/// stored with a trailing NUL; dynamic strings are heap-allocated below).
+///
+/// # Safety
+/// `ptr` must be 0 or point to a readable NUL-terminated byte string.
+unsafe fn cstr_bytes<'a>(ptr: i64) -> &'a [u8] {
+    if ptr == 0 {
+        return b"";
+    }
+    let start = ptr as *const u8;
+    let mut len = 0usize;
+    while unsafe { *start.add(len) } != 0 {
+        len += 1;
+    }
+    unsafe { std::slice::from_raw_parts(start, len) }
+}
+
+/// # Safety
+/// `ptr` must be 0 or point to a readable NUL-terminated byte string.
+pub unsafe extern "C" fn aether_native_print_cstr(ptr: i64) {
+    print!("{}", String::from_utf8_lossy(unsafe { cstr_bytes(ptr) }));
+}
+
+/// # Safety
+/// `ptr` must be 0 or point to a readable NUL-terminated byte string.
+pub unsafe extern "C" fn aether_native_println_cstr(ptr: i64) {
+    println!("{}", String::from_utf8_lossy(unsafe { cstr_bytes(ptr) }));
+}
+
+/// Allocates a leaked NUL-terminated copy. JIT programs are short-lived and
+/// string literals live in static data, so dynamic strings are intentionally
+/// not freed (freeing a literal would be unsound); this matches the existing
+/// manual `alloc_buffer`/`free_buffer` model for buffers.
+fn leak_cstring(bytes: &[u8]) -> i64 {
+    let mut buf = Vec::with_capacity(bytes.len() + 1);
+    buf.extend_from_slice(bytes);
+    buf.push(0);
+    Box::leak(buf.into_boxed_slice()).as_ptr() as i64
+}
+
+/// # Safety
+/// Both pointers must be 0 or point to readable NUL-terminated strings.
+pub unsafe extern "C" fn aether_native_str_concat(a: i64, b: i64) -> i64 {
+    let mut out = unsafe { cstr_bytes(a) }.to_vec();
+    out.extend_from_slice(unsafe { cstr_bytes(b) });
+    leak_cstring(&out)
+}
+
+pub extern "C" fn aether_native_int_to_str(val: i64) -> i64 {
+    leak_cstring(val.to_string().as_bytes())
+}
+
+pub extern "C" fn aether_native_float_to_str(bits: i64) -> i64 {
+    leak_cstring(f64::from_bits(bits as u64).to_string().as_bytes())
+}
+
+/// # Safety
+/// `ptr` must be 0 or point to a readable NUL-terminated byte string.
+pub unsafe extern "C" fn aether_native_str_len(ptr: i64) -> i64 {
+    unsafe { cstr_bytes(ptr) }.len() as i64
 }
 
 pub extern "C" fn aether_native_contract_violation(contract_type: i64, line: i64) {
@@ -150,6 +232,39 @@ impl CraneliftCompiler {
             "aether_native_free_buffer",
             aether_native_free_buffer as *const u8,
         );
+        builder.symbol(
+            "aether_native_clock_secs",
+            aether_native_clock_secs as *const u8,
+        );
+        builder.symbol(
+            "aether_native_print_f64",
+            aether_native_print_f64 as *const u8,
+        );
+        builder.symbol(
+            "aether_native_println_f64",
+            aether_native_println_f64 as *const u8,
+        );
+        builder.symbol(
+            "aether_native_print_cstr",
+            aether_native_print_cstr as *const u8,
+        );
+        builder.symbol(
+            "aether_native_println_cstr",
+            aether_native_println_cstr as *const u8,
+        );
+        builder.symbol(
+            "aether_native_str_concat",
+            aether_native_str_concat as *const u8,
+        );
+        builder.symbol(
+            "aether_native_int_to_str",
+            aether_native_int_to_str as *const u8,
+        );
+        builder.symbol(
+            "aether_native_float_to_str",
+            aether_native_float_to_str as *const u8,
+        );
+        builder.symbol("aether_native_str_len", aether_native_str_len as *const u8);
 
         let module = JITModule::new(builder);
 
@@ -242,6 +357,33 @@ impl CraneliftCompiler {
         self.func_ids
             .insert("aether_native_free_buffer".to_string(), fid8);
 
+        // (name, i64 params, returns i64) for the string/float/clock helpers.
+        let extra: [(&str, usize, bool); 9] = [
+            ("aether_native_clock_secs", 0, true),
+            ("aether_native_print_f64", 1, false),
+            ("aether_native_println_f64", 1, false),
+            ("aether_native_print_cstr", 1, false),
+            ("aether_native_println_cstr", 1, false),
+            ("aether_native_str_concat", 2, true),
+            ("aether_native_int_to_str", 1, true),
+            ("aether_native_float_to_str", 1, true),
+            ("aether_native_str_len", 1, true),
+        ];
+        for (name, n_params, returns) in extra {
+            let mut sig = self.module.make_signature();
+            for _ in 0..n_params {
+                sig.params.push(AbiParam::new(types::I64));
+            }
+            if returns {
+                sig.returns.push(AbiParam::new(types::I64));
+            }
+            let fid = self
+                .module
+                .declare_function(name, Linkage::Import, &sig)
+                .map_err(|e| e.to_string())?;
+            self.func_ids.insert(name.to_string(), fid);
+        }
+
         Ok(())
     }
 
@@ -253,7 +395,11 @@ impl CraneliftCompiler {
         self.str_counter += 1;
 
         let mut desc = DataDescription::new();
-        desc.define(s.as_bytes().to_vec().into_boxed_slice());
+        // Trailing NUL so literals share the C-string representation used by
+        // dynamic strings (concat/str()); the recorded length excludes it.
+        let mut bytes = s.as_bytes().to_vec();
+        bytes.push(0);
+        desc.define(bytes.into_boxed_slice());
         let data_id = self
             .module
             .declare_data(&sym_name, Linkage::Local, true, false)
@@ -515,6 +661,183 @@ impl CraneliftCompiler {
         Ok(())
     }
 
+    fn call_native(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        name: &str,
+        args: &[ClifValue],
+    ) -> ClifValue {
+        let fid = *self.func_ids.get(name).unwrap();
+        let local_fid = self.module.declare_func_in_func(fid, builder.func);
+        let call_inst = builder.ins().call(local_fid, args);
+        builder
+            .inst_results(call_inst)
+            .first()
+            .copied()
+            .unwrap_or_else(|| builder.ins().iconst(types::I64, 0))
+    }
+
+    /// Convert a value of the given kind to a C-string pointer, mirroring
+    /// the VM's `str()` / string-concatenation coercion.
+    fn convert_to_cstr(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        val: ClifValue,
+        kind: Kind,
+    ) -> ClifValue {
+        match kind {
+            Kind::Str => val,
+            Kind::Float => self.call_native(builder, "aether_native_float_to_str", &[val]),
+            Kind::Int => self.call_native(builder, "aether_native_int_to_str", &[val]),
+        }
+    }
+
+    fn convert_to_f64(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        val: ClifValue,
+        kind: Kind,
+    ) -> ClifValue {
+        match kind {
+            Kind::Float => builder.ins().bitcast(types::F64, MemFlagsData::new(), val),
+            _ => builder.ins().fcvt_from_sint(types::F64, val),
+        }
+    }
+
+    fn convert_from_f64(&mut self, builder: &mut FunctionBuilder, val: ClifValue) -> ClifValue {
+        builder.ins().bitcast(types::I64, MemFlagsData::new(), val)
+    }
+
+    /// Binary operation honouring operand kinds: string `+` concatenates,
+    /// float arithmetic/comparison uses f64, everything else is i64.
+    fn binary_op(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        op: BinaryOp,
+        l: ClifValue,
+        lk: Kind,
+        r: ClifValue,
+        rk: Kind,
+    ) -> Result<ClifValue, String> {
+        if op == BinaryOp::Add && (lk == Kind::Str || rk == Kind::Str) {
+            let lp = self.convert_to_cstr(builder, l, lk);
+            let rp = self.convert_to_cstr(builder, r, rk);
+            return Ok(self.call_native(builder, "aether_native_str_concat", &[lp, rp]));
+        }
+        let is_float = lk == Kind::Float || rk == Kind::Float;
+        if is_float && op == BinaryOp::Mod {
+            return Err("JIT unsupported: float '%' operator (falling back to the VM)".to_string());
+        }
+        if is_float
+            && matches!(
+                op,
+                BinaryOp::Add
+                    | BinaryOp::Sub
+                    | BinaryOp::Mul
+                    | BinaryOp::Div
+                    | BinaryOp::Equal
+                    | BinaryOp::NotEqual
+                    | BinaryOp::Less
+                    | BinaryOp::LessEqual
+                    | BinaryOp::Greater
+                    | BinaryOp::GreaterEqual
+            )
+        {
+            let lf = self.convert_to_f64(builder, l, lk);
+            let rf = self.convert_to_f64(builder, r, rk);
+            let val = match op {
+                BinaryOp::Add => {
+                    let v = builder.ins().fadd(lf, rf);
+                    self.convert_from_f64(builder, v)
+                }
+                BinaryOp::Sub => {
+                    let v = builder.ins().fsub(lf, rf);
+                    self.convert_from_f64(builder, v)
+                }
+                BinaryOp::Mul => {
+                    let v = builder.ins().fmul(lf, rf);
+                    self.convert_from_f64(builder, v)
+                }
+                BinaryOp::Div => {
+                    let v = builder.ins().fdiv(lf, rf);
+                    self.convert_from_f64(builder, v)
+                }
+                BinaryOp::Equal => {
+                    let c = builder.ins().fcmp(FloatCC::Equal, lf, rf);
+                    builder.ins().uextend(types::I64, c)
+                }
+                BinaryOp::NotEqual => {
+                    let c = builder.ins().fcmp(FloatCC::NotEqual, lf, rf);
+                    builder.ins().uextend(types::I64, c)
+                }
+                BinaryOp::Less => {
+                    let c = builder.ins().fcmp(FloatCC::LessThan, lf, rf);
+                    builder.ins().uextend(types::I64, c)
+                }
+                BinaryOp::LessEqual => {
+                    let c = builder.ins().fcmp(FloatCC::LessThanOrEqual, lf, rf);
+                    builder.ins().uextend(types::I64, c)
+                }
+                BinaryOp::Greater => {
+                    let c = builder.ins().fcmp(FloatCC::GreaterThan, lf, rf);
+                    builder.ins().uextend(types::I64, c)
+                }
+                BinaryOp::GreaterEqual => {
+                    let c = builder.ins().fcmp(FloatCC::GreaterThanOrEqual, lf, rf);
+                    builder.ins().uextend(types::I64, c)
+                }
+                _ => unreachable!(),
+            };
+            return Ok(val);
+        }
+        let val = match op {
+            BinaryOp::Add => builder.ins().iadd(l, r),
+            BinaryOp::Sub => builder.ins().isub(l, r),
+            BinaryOp::Mul => builder.ins().imul(l, r),
+            BinaryOp::Div => builder.ins().sdiv(l, r),
+            BinaryOp::Mod => builder.ins().srem(l, r),
+            // No pow instruction; exponentiation is rare in JIT'd code and
+            // the VM fallback handles it correctly instead of the old
+            // silently-wrong `l * r`.
+            BinaryOp::Pow => {
+                return Err("JIT unsupported: '**' operator (falling back to the VM)".to_string())
+            }
+            BinaryOp::Equal => {
+                let cmp = builder.ins().icmp(IntCC::Equal, l, r);
+                builder.ins().uextend(types::I64, cmp)
+            }
+            BinaryOp::NotEqual => {
+                let cmp = builder.ins().icmp(IntCC::NotEqual, l, r);
+                builder.ins().uextend(types::I64, cmp)
+            }
+            BinaryOp::Less => {
+                let cmp = builder.ins().icmp(IntCC::SignedLessThan, l, r);
+                builder.ins().uextend(types::I64, cmp)
+            }
+            BinaryOp::LessEqual => {
+                let cmp = builder.ins().icmp(IntCC::SignedLessThanOrEqual, l, r);
+                builder.ins().uextend(types::I64, cmp)
+            }
+            BinaryOp::Greater => {
+                let cmp = builder.ins().icmp(IntCC::SignedGreaterThan, l, r);
+                builder.ins().uextend(types::I64, cmp)
+            }
+            BinaryOp::GreaterEqual => {
+                let cmp = builder.ins().icmp(IntCC::SignedGreaterThanOrEqual, l, r);
+                builder.ins().uextend(types::I64, cmp)
+            }
+            BinaryOp::And => builder.ins().band(l, r),
+            BinaryOp::Or => builder.ins().bor(l, r),
+            BinaryOp::In | BinaryOp::NullCoalesce | BinaryOp::Range | BinaryOp::RangeInclusive => {
+                return Err(format!(
+                    "JIT unsupported: operator {:?} (falling back to the VM)",
+                    op
+                ))
+            }
+        };
+        Ok(val)
+    }
+
     fn compile_stmt(
         &mut self,
         stmt: &Statement,
@@ -527,6 +850,10 @@ impl CraneliftCompiler {
             Statement::Let {
                 name, initializer, ..
             } => {
+                let kind = initializer
+                    .as_ref()
+                    .map(|init| expr_kind(init, scope))
+                    .unwrap_or(Kind::Int);
                 let init_val = if let Some(init) = initializer {
                     self.compile_expr(init, builder, scope)?
                 } else {
@@ -534,11 +861,13 @@ impl CraneliftCompiler {
                 };
                 let var = scope.declare_var(name, builder);
                 builder.def_var(var, init_val);
+                scope.set_kind(name, kind);
                 Ok((None, false))
             }
             Statement::Assign {
                 target, op, value, ..
             } => {
+                let rhs_kind = expr_kind(value, scope);
                 let rhs_val = self.compile_expr(value, builder, scope)?;
                 match target {
                     Expr::Ident(name, _) => {
@@ -552,30 +881,35 @@ impl CraneliftCompiler {
                                 }
                             }
                         };
-                        let final_val = match op {
-                            AssignOp::Assign => rhs_val,
-                            AssignOp::AddAssign => {
+                        let cur_kind = scope.kind_of(name);
+                        let bin_op = match op {
+                            AssignOp::Assign => None,
+                            AssignOp::AddAssign => Some(BinaryOp::Add),
+                            AssignOp::SubAssign => Some(BinaryOp::Sub),
+                            AssignOp::MulAssign => Some(BinaryOp::Mul),
+                            AssignOp::DivAssign => Some(BinaryOp::Div),
+                            AssignOp::ModAssign => Some(BinaryOp::Mod),
+                        };
+                        let (final_val, final_kind) = match bin_op {
+                            None => (rhs_val, rhs_kind),
+                            Some(bop) => {
                                 let cur = builder.use_var(var);
-                                builder.ins().iadd(cur, rhs_val)
-                            }
-                            AssignOp::SubAssign => {
-                                let cur = builder.use_var(var);
-                                builder.ins().isub(cur, rhs_val)
-                            }
-                            AssignOp::MulAssign => {
-                                let cur = builder.use_var(var);
-                                builder.ins().imul(cur, rhs_val)
-                            }
-                            AssignOp::DivAssign => {
-                                let cur = builder.use_var(var);
-                                builder.ins().sdiv(cur, rhs_val)
-                            }
-                            AssignOp::ModAssign => {
-                                let cur = builder.use_var(var);
-                                builder.ins().srem(cur, rhs_val)
+                                let v =
+                                    self.binary_op(builder, bop, cur, cur_kind, rhs_val, rhs_kind)?;
+                                let k = if bop == BinaryOp::Add
+                                    && (cur_kind == Kind::Str || rhs_kind == Kind::Str)
+                                {
+                                    Kind::Str
+                                } else if cur_kind == Kind::Float || rhs_kind == Kind::Float {
+                                    Kind::Float
+                                } else {
+                                    Kind::Int
+                                };
+                                (v, k)
                             }
                         };
                         builder.def_var(var, final_val);
+                        scope.set_kind(name, final_kind);
                     }
                     Expr::Index(obj, idx, _) => {
                         let obj_ptr = self.compile_expr(obj, builder, scope)?;
@@ -636,7 +970,12 @@ impl CraneliftCompiler {
                             .ins()
                             .store(MemFlagsData::trusted(), final_val, addr, 0);
                     }
-                    _ => {}
+                    _ => {
+                        return Err(
+                            "JIT unsupported: assignment target (falling back to the VM)"
+                                .to_string(),
+                        )
+                    }
                 }
                 Ok((None, false))
             }
@@ -704,14 +1043,18 @@ impl CraneliftCompiler {
                                 (start, stop, step)
                             }
                             _ => {
-                                let zero = builder.ins().iconst(types::I64, 0);
-                                (zero, zero, zero)
+                                return Err(
+                                    "JIT unsupported: range() arity (falling back to the VM)"
+                                        .to_string(),
+                                )
                             }
                         }
                     }
                     _ => {
-                        let zero = builder.ins().iconst(types::I64, 0);
-                        (zero, zero, zero)
+                        return Err(
+                            "JIT unsupported: for-loop over non-range iterable (falling back to the VM)"
+                                .to_string(),
+                        )
                     }
                 };
 
@@ -795,7 +1138,10 @@ impl CraneliftCompiler {
                 let val = self.compile_expr(expr, builder, scope)?;
                 Ok((Some(val), false))
             }
-            _ => Ok((None, false)),
+            other => Err(format!(
+                "JIT unsupported: statement {:?} (falling back to the VM)",
+                std::mem::discriminant(other)
+            )),
         }
     }
 
@@ -810,7 +1156,7 @@ impl CraneliftCompiler {
         match expr {
             Expr::Literal(lit, _) => match lit {
                 Literal::Int(i) => Ok(builder.ins().iconst(types::I64, *i)),
-                Literal::Float(f) => Ok(builder.ins().iconst(types::I64, *f as i64)),
+                Literal::Float(f) => Ok(builder.ins().iconst(types::I64, f.to_bits() as i64)),
                 Literal::Bool(b) => Ok(builder.ins().iconst(types::I64, if *b { 1 } else { 0 })),
                 Literal::String(s) => {
                     let (data_id, _) = self.get_or_create_string(s)?;
@@ -824,56 +1170,28 @@ impl CraneliftCompiler {
                 if let Some(var) = scope.get_var(name) {
                     Ok(builder.use_var(var))
                 } else {
-                    Ok(builder.ins().iconst(types::I64, 0))
+                    Err(format!(
+                        "JIT unsupported: unknown identifier '{}' (falling back to the VM)",
+                        name
+                    ))
                 }
             }
             Expr::Binary(left, op, right, _) => {
+                let lk = expr_kind(left, scope);
+                let rk = expr_kind(right, scope);
                 let l = self.compile_expr(left, builder, scope)?;
                 let r = self.compile_expr(right, builder, scope)?;
-
-                let val = match op {
-                    BinaryOp::Add => builder.ins().iadd(l, r),
-                    BinaryOp::Sub => builder.ins().isub(l, r),
-                    BinaryOp::Mul => builder.ins().imul(l, r),
-                    BinaryOp::Div => builder.ins().sdiv(l, r),
-                    BinaryOp::Mod => builder.ins().srem(l, r),
-                    BinaryOp::Pow => builder.ins().imul(l, r),
-                    BinaryOp::Equal => {
-                        let cmp = builder.ins().icmp(IntCC::Equal, l, r);
-                        builder.ins().uextend(types::I64, cmp)
-                    }
-                    BinaryOp::NotEqual => {
-                        let cmp = builder.ins().icmp(IntCC::NotEqual, l, r);
-                        builder.ins().uextend(types::I64, cmp)
-                    }
-                    BinaryOp::Less => {
-                        let cmp = builder.ins().icmp(IntCC::SignedLessThan, l, r);
-                        builder.ins().uextend(types::I64, cmp)
-                    }
-                    BinaryOp::LessEqual => {
-                        let cmp = builder.ins().icmp(IntCC::SignedLessThanOrEqual, l, r);
-                        builder.ins().uextend(types::I64, cmp)
-                    }
-                    BinaryOp::Greater => {
-                        let cmp = builder.ins().icmp(IntCC::SignedGreaterThan, l, r);
-                        builder.ins().uextend(types::I64, cmp)
-                    }
-                    BinaryOp::GreaterEqual => {
-                        let cmp = builder.ins().icmp(IntCC::SignedGreaterThanOrEqual, l, r);
-                        builder.ins().uextend(types::I64, cmp)
-                    }
-                    BinaryOp::And => builder.ins().band(l, r),
-                    BinaryOp::Or => builder.ins().bor(l, r),
-                    BinaryOp::In
-                    | BinaryOp::NullCoalesce
-                    | BinaryOp::Range
-                    | BinaryOp::RangeInclusive => builder.ins().iconst(types::I64, 0),
-                };
-                Ok(val)
+                self.binary_op(builder, *op, l, lk, r, rk)
             }
             Expr::Unary(op, inner, _) => {
+                let kind = expr_kind(inner, scope);
                 let v = self.compile_expr(inner, builder, scope)?;
                 match op {
+                    UnaryOp::Negate if kind == Kind::Float => {
+                        let f = self.convert_to_f64(builder, v, kind);
+                        let neg = builder.ins().fneg(f);
+                        Ok(self.convert_from_f64(builder, neg))
+                    }
                     UnaryOp::Negate => Ok(builder.ins().ineg(v)),
                     UnaryOp::Not => {
                         let zero = builder.ins().iconst(types::I64, 0);
@@ -918,43 +1236,27 @@ impl CraneliftCompiler {
                                 let arg_is_last = i == args.len() - 1;
                                 let should_nl = is_newline && arg_is_last;
 
-                                if let Expr::Literal(Literal::String(s), _) = arg {
-                                    let (data_id, len) = self.get_or_create_string(s)?;
-                                    let local_data =
-                                        self.module.declare_data_in_func(data_id, builder.func);
-                                    let ptr = builder.ins().symbol_value(types::I64, local_data);
-                                    let len_val = builder.ins().iconst(types::I64, len as i64);
-
-                                    let target_fn = if should_nl {
-                                        "aether_native_println_str"
-                                    } else {
-                                        "aether_native_print_str"
-                                    };
-                                    let fid = *self.func_ids.get(target_fn).unwrap();
-                                    let local_fid =
-                                        self.module.declare_func_in_func(fid, builder.func);
-                                    builder.ins().call(local_fid, &[ptr, len_val]);
-                                } else {
-                                    let val = self.compile_expr(arg, builder, scope)?;
-                                    let target_fn = if should_nl {
-                                        "aether_native_println_i64"
-                                    } else {
-                                        "aether_native_print_i64"
-                                    };
-                                    let fid = *self.func_ids.get(target_fn).unwrap();
-                                    let local_fid =
-                                        self.module.declare_func_in_func(fid, builder.func);
-                                    builder.ins().call(local_fid, &[val]);
-                                }
+                                let kind = expr_kind(arg, scope);
+                                let val = self.compile_expr(arg, builder, scope)?;
+                                let target_fn = match (kind, should_nl) {
+                                    (Kind::Str, true) => "aether_native_println_cstr",
+                                    (Kind::Str, false) => "aether_native_print_cstr",
+                                    (Kind::Float, true) => "aether_native_println_f64",
+                                    (Kind::Float, false) => "aether_native_print_f64",
+                                    (Kind::Int, true) => "aether_native_println_i64",
+                                    (Kind::Int, false) => "aether_native_print_i64",
+                                };
+                                self.call_native(builder, target_fn, &[val]);
                             }
                             return Ok(builder.ins().iconst(types::I64, 0));
                         }
-                        "clock" | "time_ms" => {
-                            let fid = *self.func_ids.get("aether_native_time_ms").unwrap();
-                            let local_fid = self.module.declare_func_in_func(fid, builder.func);
-                            let call_inst = builder.ins().call(local_fid, &[]);
-                            let res = builder.inst_results(call_inst)[0];
-                            return Ok(res);
+                        // VM clock() is float epoch seconds; time_ms() is
+                        // integer milliseconds. They are not interchangeable.
+                        "clock" => {
+                            return Ok(self.call_native(builder, "aether_native_clock_secs", &[]));
+                        }
+                        "time_ms" => {
+                            return Ok(self.call_native(builder, "aether_native_time_ms", &[]));
                         }
                         "alloc_buffer" | "buffer" | "NativeBuffer" => {
                             let size_val = if !args.is_empty() {
@@ -987,11 +1289,56 @@ impl CraneliftCompiler {
                             builder.ins().call(local_free, &[ptr_val, size_val]);
                             return Ok(builder.ins().iconst(types::I64, 0));
                         }
-                        "str" => {
-                            if !args.is_empty() {
-                                return self.compile_expr(&args[0], builder, scope);
+                        "str" | "to_string" => {
+                            if args.is_empty() {
+                                let (data_id, _) = self.get_or_create_string("")?;
+                                let local_data =
+                                    self.module.declare_data_in_func(data_id, builder.func);
+                                return Ok(builder.ins().symbol_value(types::I64, local_data));
                             }
-                            return Ok(builder.ins().iconst(types::I64, 0));
+                            let kind = expr_kind(&args[0], scope);
+                            let val = self.compile_expr(&args[0], builder, scope)?;
+                            return Ok(self.convert_to_cstr(builder, val, kind));
+                        }
+                        "int" => {
+                            if args.is_empty() {
+                                return Ok(builder.ins().iconst(types::I64, 0));
+                            }
+                            let kind = expr_kind(&args[0], scope);
+                            let val = self.compile_expr(&args[0], builder, scope)?;
+                            if kind == Kind::Float {
+                                let f = self.convert_to_f64(builder, val, kind);
+                                return Ok(builder.ins().fcvt_to_sint(types::I64, f));
+                            }
+                            return Ok(val);
+                        }
+                        "float" => {
+                            if args.is_empty() {
+                                return Ok(builder
+                                    .ins()
+                                    .iconst(types::I64, 0.0f64.to_bits() as i64));
+                            }
+                            let kind = expr_kind(&args[0], scope);
+                            let val = self.compile_expr(&args[0], builder, scope)?;
+                            if kind == Kind::Float {
+                                return Ok(val);
+                            }
+                            let f = self.convert_to_f64(builder, val, kind);
+                            return Ok(self.convert_from_f64(builder, f));
+                        }
+                        "len" => {
+                            if args.len() == 1 && expr_kind(&args[0], scope) == Kind::Str {
+                                let val = self.compile_expr(&args[0], builder, scope)?;
+                                return Ok(self.call_native(
+                                    builder,
+                                    "aether_native_str_len",
+                                    &[val],
+                                ));
+                            }
+                            return Err(
+                                "JIT unsupported: len() on non-string (falling back to the VM)"
+                                    .to_string(),
+                            );
                         }
                         _ => {}
                     }
@@ -1020,9 +1367,13 @@ impl CraneliftCompiler {
                         let res = builder.inst_results(call_inst)[0];
                         return Ok(res);
                     }
+                    return Err(format!(
+                        "JIT unsupported: call to '{}' (falling back to the VM)",
+                        func_name
+                    ));
                 }
 
-                Ok(builder.ins().iconst(types::I64, 0))
+                Err("JIT unsupported: method/member call (falling back to the VM)".to_string())
             }
             Expr::Pipe(left, right, span) => match right.as_ref() {
                 Expr::Call(callee, args, call_span) => {
@@ -1268,19 +1619,36 @@ impl CraneliftCompiler {
                 }
                 Ok(buf_ptr)
             }
-            _ => Ok(builder.ins().iconst(types::I64, 0)),
+            other => Err(format!(
+                "JIT unsupported: expression {:?} (falling back to the VM)",
+                std::mem::discriminant(other)
+            )),
         }
     }
 }
 
+/// How an i64 JIT slot must be interpreted. Every value travels in an i64:
+/// `Int` is the integer itself, `Float` is the f64 bit pattern, and `Str`
+/// is a pointer to a NUL-terminated string. Tracking this is what prevents
+/// the old garbling where `"Result fib(" + str(n)` added a string pointer
+/// to an integer and printed the resulting address as a number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Int,
+    Float,
+    Str,
+}
+
 struct VarScope {
     vars: HashMap<String, Variable>,
+    kinds: HashMap<String, Kind>,
 }
 
 impl VarScope {
     fn new() -> Self {
         Self {
             vars: HashMap::new(),
+            kinds: HashMap::new(),
         }
     }
 
@@ -1295,5 +1663,61 @@ impl VarScope {
 
     fn get_var(&self, name: &str) -> Option<Variable> {
         self.vars.get(name).copied()
+    }
+
+    fn set_kind(&mut self, name: &str, kind: Kind) {
+        self.kinds.insert(name.to_string(), kind);
+    }
+
+    fn kind_of(&self, name: &str) -> Kind {
+        self.kinds.get(name).copied().unwrap_or(Kind::Int)
+    }
+}
+
+/// Best-effort static kind of an expression, used only to choose the right
+/// runtime operation (string concat vs integer add, float vs integer math,
+/// how to print). Unknown/user-function results default to `Int`, matching
+/// the JIT's i64 function ABI.
+fn expr_kind(expr: &Expr, scope: &VarScope) -> Kind {
+    match expr {
+        Expr::Literal(Literal::String(_), _) => Kind::Str,
+        Expr::Literal(Literal::Float(_), _) => Kind::Float,
+        Expr::Literal(_, _) => Kind::Int,
+        Expr::Ident(name, _) => scope.kind_of(name),
+        Expr::Unary(UnaryOp::Negate, inner, _) => expr_kind(inner, scope),
+        Expr::Unary(UnaryOp::Not, _, _) => Kind::Int,
+        Expr::Binary(left, op, right, _) => {
+            let lk = expr_kind(left, scope);
+            let rk = expr_kind(right, scope);
+            match op {
+                BinaryOp::Add if lk == Kind::Str || rk == Kind::Str => Kind::Str,
+                BinaryOp::Add
+                | BinaryOp::Sub
+                | BinaryOp::Mul
+                | BinaryOp::Div
+                | BinaryOp::Mod
+                | BinaryOp::Pow
+                    if lk == Kind::Float || rk == Kind::Float =>
+                {
+                    Kind::Float
+                }
+                _ => Kind::Int,
+            }
+        }
+        Expr::Call(callee, _, _) => match callee.as_ref() {
+            Expr::Ident(name, _) => match name.as_str() {
+                "str" | "to_string" => Kind::Str,
+                "clock" | "float" => Kind::Float,
+                _ => Kind::Int,
+            },
+            _ => Kind::Int,
+        },
+        Expr::FString(_, _) => Kind::Str,
+        Expr::If { then_branch, .. } => then_branch
+            .result
+            .as_ref()
+            .map(|e| expr_kind(e, scope))
+            .unwrap_or(Kind::Int),
+        _ => Kind::Int,
     }
 }

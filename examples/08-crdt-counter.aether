@@ -1,5 +1,25 @@
-intent CounterDemo {
-    fn run() {
-        // GCounter simulated
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# G-Counter CRDT: each replica only increments its own slot; merging takes
+# the per-slot maximum, so replicas converge without coordination.
+fn merge(a, b):
+    let out = []
+    let i = 0
+    while i < len(a):
+        append(out, Math.max(a[i], b[i]))
+        i += 1
+    return out
+
+fn total(counter):
+    let sum = 0
+    for v in counter:
+        sum += v
+    return sum
+
+let replica_a = [3, 0, 1]
+let replica_b = [1, 5, 1]
+let merged = merge(replica_a, replica_b)
+println("merged G-Counter:", merged, "total:", total(merged))
+assert(total(merged) == 9)
+assert(merge(merged, replica_a) == merged)   # idempotent

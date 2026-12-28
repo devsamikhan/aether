@@ -1,5 +1,16 @@
-intent DistributedDemo {
-    fn run() {
-        // Distributed convergence simulated
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# Distributed convergence, simulated locally: three replicas apply the
+# same updates in different orders and still reach the same state.
+fn apply_updates(state, updates):
+    for u in updates:
+        state[u[0]] = Math.max(state[u[0]], u[1])
+    return state
+
+let updates = [["x", 3], ["y", 7], ["x", 5]]
+let replica1 = apply_updates({"x": 0, "y": 0}, updates)
+let replica2 = apply_updates({"x": 0, "y": 0}, [["y", 7], ["x", 5], ["x", 3]])
+println("replica1:", replica1)
+println("replica2:", replica2)
+assert(replica1["x"] == replica2["x"] and replica1["y"] == replica2["y"])

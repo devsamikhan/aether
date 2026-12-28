@@ -1,12 +1,39 @@
-intent GroverSearch {
-    fn run() {
-        qubit q1;
-        qubit q2;
-        superpose(q1);
-        superpose(q2);
-        oracle_match(q1, q2, 3);
-        measure(q1) => outcome1;
-        measure(q2) => outcome2;
-        return (outcome1, outcome2);
-    }
-}
+# Updated to current AETHER syntax: the legacy qubit/superpose/measure DSL
+# no longer parses, so the circuit is simulated with a state vector.
+
+fn probabilities(amplitudes):
+    let probs = []
+    for a in amplitudes:
+        append(probs, a * a)
+    return probs
+
+fn measure(amplitudes):
+    # Sample one basis state according to its probability.
+    let probs = probabilities(amplitudes)
+    let roll = Math.random()
+    let cumulative = 0.0
+    let i = 0
+    while i < len(probs):
+        cumulative += probs[i]
+        if roll < cumulative:
+            return i
+        i += 1
+    return len(probs) - 1
+
+# Grover search over 4 items, target 3: oracle + diffusion, one iteration.
+let amplitudes = [0.5, 0.5, 0.5, 0.5]
+amplitudes[3] = -amplitudes[3]                 # oracle marks the target
+let mean = 0.0
+for a in amplitudes:
+    mean += a
+mean = mean / 4.0
+let i = 0
+while i < 4:
+    amplitudes[i] = 2.0 * mean - amplitudes[i]  # diffusion
+    i += 1
+let probs = probabilities(amplitudes)
+println("probabilities:", probs)
+let outcome = measure(amplitudes)
+println("found:", outcome)
+assert(probs[3] > 0.99)
+assert(outcome == 3)

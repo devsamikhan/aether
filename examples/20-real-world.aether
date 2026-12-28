@@ -1,5 +1,17 @@
-intent ProductionDemo {
-    fn run() {
-        // Full app demo
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# A small real-world slice: validate, price and summarise an order.
+fn order_total(items):
+    let total = 0.0
+    for item in items:
+        total += item["price"] * item["qty"]
+    return total
+
+let order = [
+    {"name": "keyboard", "price": 49.5, "qty": 2},
+    {"name": "mouse", "price": 25.0, "qty": 1},
+]
+let total = order_total(order)
+println("order total:", total)
+assert(total == 124.0)

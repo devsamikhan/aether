@@ -1,6 +1,6 @@
-# AETHER 2.0 Formal Language Specification
+# AETHER Formal Language Specification
 
-**Version:** 2.0.0-PROD  
+**Version:** 1.1.0 (this file's `_2.0` filename is retained only so existing links keep working)  
 **Paradigm:** Intent-Driven, Multi-Paradigm (Procedural, Functional, Declarative Contracts)  
 **Host & Compiler Engine:** Rust 2021 / Native Bytecode VM & Cranelift AOT Target  
 
@@ -8,9 +8,9 @@
 
 ## 1. Vision & Architectural Philosophy
 
-AETHER 2.0 resolves the historic dichotomy in programming language design:
+AETHER aims to resolve the historic dichotomy in programming language design:
 * **The Ergonomic Goal**: Simpler, cleaner, and less verbose than Python. Zero unnecessary syntax, optional parentheses, automatic return values, and fluent data pipelines (`|>`).
-* **The Performance Goal**: Execution speed and memory density on par with C, C++, and C# (.NET Core AOT).
+* **The Performance Goal**: Fast native library kernels (vector/tensor/DataFrame) with Python-like ergonomics for general code. This is a design goal, not a measured claim: general VM code is currently comparable to or slower than CPython, and AETHER does not claim C/C++-class speed. See the README "Performance" section.
 * **The Safety & Reliability Goal**: Intent-driven declarative contract blocks (`require`, `ensure`) verifiable at compile-time and asserted at runtime.
 
 ---

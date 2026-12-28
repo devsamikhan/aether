@@ -1,8 +1,35 @@
-intent HadamardSuperpose {
-    fn run() {
-        qubit q;
-        hadamard(q);
-        measure(q) => outcome;
-        return outcome;
-    }
-}
+# Updated to current AETHER syntax: the legacy qubit/superpose/measure DSL
+# no longer parses, so the circuit is simulated with a state vector.
+
+fn probabilities(amplitudes):
+    let probs = []
+    for a in amplitudes:
+        append(probs, a * a)
+    return probs
+
+fn measure(amplitudes):
+    # Sample one basis state according to its probability.
+    let probs = probabilities(amplitudes)
+    let roll = Math.random()
+    let cumulative = 0.0
+    let i = 0
+    while i < len(probs):
+        cumulative += probs[i]
+        if roll < cumulative:
+            return i
+        i += 1
+    return len(probs) - 1
+
+fn hadamard(amplitudes):
+    let s = 1.0 / Math.sqrt(2.0)
+    return [(amplitudes[0] + amplitudes[1]) * s,
+            (amplitudes[0] - amplitudes[1]) * s]
+
+let qubit = hadamard([1.0, 0.0])
+let probs = probabilities(qubit)
+println("P(0) =", Math.round(probs[0], 4), " P(1) =", Math.round(probs[1], 4))
+println("measured:", measure(qubit))
+assert(Math.abs(probs[0] - 0.5) < 0.000001)
+# Hadamard twice returns to |0>.
+let back = hadamard(qubit)
+assert(Math.abs(back[0] - 1.0) < 0.000001)

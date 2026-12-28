@@ -1,5 +1,20 @@
-intent SetDemo {
-    fn run() {
-        // GSet simulated
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# G-Set CRDT: grow-only set; merge is union, so replicas converge.
+fn merge(a, b):
+    let out = []
+    for item in a:
+        if not (item in out):
+            append(out, item)
+    for item in b:
+        if not (item in out):
+            append(out, item)
+    return out
+
+let replica_a = ["compiler", "runtime"]
+let replica_b = ["runtime", "jit"]
+let merged = merge(replica_a, replica_b)
+println("merged G-Set:", merged)
+assert(len(merged) == 3)
+assert("jit" in merged)

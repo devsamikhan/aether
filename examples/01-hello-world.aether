@@ -1,5 +1,7 @@
-intent HelloWorld {
-    fn main() {
-        println("Hello, AETHER!");
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+fn main():
+    println("Hello, AETHER!")
+
+main()

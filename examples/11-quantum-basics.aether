@@ -1,7 +1,28 @@
-intent QuantumDemo {
-    fn run() {
-        qubit q;
-        superpose(q);
-        measure(q) => val;
-    }
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+# Quantum basics: one qubit, Hadamard superposition, measurement.
+# Simulated with a state vector: amplitudes for |0> and |1>.
+fn hadamard(amplitudes):
+    let a = amplitudes[0]
+    let b = amplitudes[1]
+    let s = 1.0 / Math.sqrt(2.0)
+    return [(a + b) * s, (a - b) * s]
+
+fn probabilities(amplitudes):
+    return [amplitudes[0] * amplitudes[0], amplitudes[1] * amplitudes[1]]
+
+fn measure(amplitudes):
+    let probs = probabilities(amplitudes)
+    if Math.random() < probs[1]:
+        return 1
+    return 0
+
+let qubit = [1.0, 0.0]              # |0>
+qubit = hadamard(qubit)             # superpose: (|0> + |1>) / sqrt(2)
+let probs = probabilities(qubit)
+println("P(0) =", Math.round(probs[0], 4), " P(1) =", Math.round(probs[1], 4))
+let val = measure(qubit)
+println("measured:", val)
+assert(Math.abs(probs[0] - 0.5) < 0.000001)
+assert(val == 0 or val == 1)

@@ -1,10 +1,34 @@
-intent CnotLogic {
-    fn run() {
-        qubit control;
-        qubit target;
-        x(control);
-        cnot(control, target);
-        measure(target) => outcome;
-        return outcome;
-    }
-}
+# Updated to current AETHER syntax: the legacy qubit/superpose/measure DSL
+# no longer parses, so the circuit is simulated with a state vector.
+
+fn probabilities(amplitudes):
+    let probs = []
+    for a in amplitudes:
+        append(probs, a * a)
+    return probs
+
+fn measure(amplitudes):
+    # Sample one basis state according to its probability.
+    let probs = probabilities(amplitudes)
+    let roll = Math.random()
+    let cumulative = 0.0
+    let i = 0
+    while i < len(probs):
+        cumulative += probs[i]
+        if roll < cumulative:
+            return i
+        i += 1
+    return len(probs) - 1
+
+# CNOT: flip the target qubit only when the control qubit is |1>.
+# Basis order: |00>, |01>, |10>, |11> (control is the high bit).
+fn cnot(state):
+    return [state[0], state[1], state[3], state[2]]
+
+let state = cnot([0.0, 0.0, 1.0, 0.0])   # control |1>, target |0> -> |11>
+println("probabilities:", probabilities(state))
+let outcome = measure(state)
+println("measured basis state:", outcome)
+assert(outcome == 3)
+let untouched = cnot([1.0, 0.0, 0.0, 0.0])
+assert(measure(untouched) == 0)

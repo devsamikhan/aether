@@ -1,3 +1,14 @@
-intent CollectionsDemo {
-    // std::collections vec and maps
-}\n
+# Updated to current AETHER syntax: the legacy intent/schema DSL in this
+# file no longer parses, so the same idea is shown with today's language.
+
+let numbers = [1, 2, 3]
+append(numbers, 4)
+let scores = {"compiler": 10, "runtime": 9}
+scores["jit"] = 8
+let tags = {"fast", "safe", "fast"}
+println("list:", numbers)
+println("map:", scores)
+println("set (deduplicated):", tags)
+assert(len(numbers) == 4)
+assert(scores["jit"] == 8)
+assert(len(tags) == 2)
