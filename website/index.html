@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="AETHER 2.0 — The Post-Quantum, High-Performance, Intent-Driven Programming Language beating C++ in Concurrency and SIMD compute with Python-grade ergonomics.">
-  <title>AETHER 2.0 — Post-Quantum & High-Performance Systems Language</title>
+  <meta name="description" content="AETHER — Python-like ease, a built-in AI stack, one binary, and verifiable agent security. Implemented in Rust.">
+  <title>AETHER — Python-like Ease, Built-in AI Stack, Verifiable Agent Security</title>
   <link rel="stylesheet" href="styles.css">
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500;700&display=swap" rel="stylesheet">
 </head>
@@ -36,9 +36,9 @@
   <section class="hero">
     <div class="hero-container">
       <div class="hero-text">
-        <div class="badge">🚀 AETHER v2.0 Live — Simple as Python, Faster than C++</div>
+        <div class="badge">🚀 AETHER v1.1.0 — Python-like ease, built-in AI stack, one binary</div>
         <h1>The High-Performance,<br><span class="gradient-text">Intent-Driven</span> Language</h1>
-        <p>AETHER is an ultra-fast, zero-dependency systems language engineered in pure Rust. Writing code is as friendly, readable, and clean as Python, with native execution speeds that outperform modern C++ in high-concurrency tasks and hardware SIMD vector crunching.</p>
+        <p>AETHER is a programming language implemented in Rust. Writing code is as friendly and readable as Python, with a built-in AI/ML/LLM stack, single-binary packaging, and verifiable agent security (AgentGuard, flight recorder, SARIF taint analysis).</p>
         <div class="cta-buttons">
           <a href="docs/index.html" class="btn btn-primary">Start Learning (Beginner to Pro) 📖</a>
           <a href="playground/index.html" class="btn btn-secondary">Interactive Sandbox ⚡</a>
@@ -51,7 +51,7 @@
             <span class="dot red"></span>
             <span class="dot yellow"></span>
             <span class="dot green"></span>
-            <span class="preview-title">Aether 2.0 Native Execution</span>
+            <span class="preview-title">Aether Native Execution</span>
           </div>
           <div class="preview-content">
             <pre><code><span class="comment">// Clean, friendly, Python-like syntax with native speed</span>
@@ -70,54 +70,14 @@
     </div>
   </section>
 
-  <!-- Benchmark Shootout Banner -->
+  <!-- Performance honesty banner -->
   <section id="benchmarks" class="quickstart" style="padding: 40px 0;">
     <div class="section-header">
-      <h2>🏆 Official Heavy Stress Benchmark Shootout</h2>
-      <p>AETHER 2.0 empirically benchmarked against C++ (MSVC/Clang <code>-O3</code>) and Python 3.14.4.</p>
-    </div>
-    <div style="max-width: 900px; margin: 0 auto; width: 90%; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; overflow: hidden; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);">
-      <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.95rem;">
-        <thead>
-          <tr style="background: rgba(30, 41, 59, 0.8); border-bottom: 1px solid rgba(255, 255, 255, 0.1);">
-            <th style="padding: 14px 20px;">Workload</th>
-            <th style="padding: 14px 20px; color: #34d399;">AETHER 2.0</th>
-            <th style="padding: 14px 20px;">C++ (-O3)</th>
-            <th style="padding: 14px 20px;">Python 3.14</th>
-            <th style="padding: 14px 20px; color: #a78bfa;">AETHER vs C++</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.05);">
-            <td style="padding: 14px 20px; font-weight: 600;">500,000 Fibers Concurrency</td>
-            <td style="padding: 14px 20px; color: #34d399; font-weight: 700;">411.6 ms</td>
-            <td style="padding: 14px 20px; color: #94a3b8;">859.4 ms</td>
-            <td style="padding: 14px 20px; color: #94a3b8;">13,820 ms</td>
-            <td style="padding: 14px 20px;"><span style="background: rgba(16, 185, 129, 0.2); color: #34d399; padding: 3px 8px; border-radius: 999px; font-weight: 700; font-size: 0.8rem;">2.1x FASTER</span></td>
-          </tr>
-          <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.05);">
-            <td style="padding: 14px 20px; font-weight: 600;">1,000,000 Fibers Concurrency</td>
-            <td style="padding: 14px 20px; color: #34d399; font-weight: 700;">825.5 ms</td>
-            <td style="padding: 14px 20px; color: #94a3b8;">1,690.3 ms</td>
-            <td style="padding: 14px 20px; color: #94a3b8;">27,450 ms</td>
-            <td style="padding: 14px 20px;"><span style="background: rgba(16, 185, 129, 0.2); color: #34d399; padding: 3px 8px; border-radius: 999px; font-weight: 700; font-size: 0.8rem;">2.0x FASTER</span></td>
-          </tr>
-          <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.05);">
-            <td style="padding: 14px 20px; font-weight: 600;">10M Floats SIMD FMA Vector</td>
-            <td style="padding: 14px 20px; color: #34d399; font-weight: 700;">54.4 ms</td>
-            <td style="padding: 14px 20px; color: #94a3b8;">113.4 ms</td>
-            <td style="padding: 14px 20px; color: #94a3b8;">1,840 ms</td>
-            <td style="padding: 14px 20px;"><span style="background: rgba(16, 185, 129, 0.2); color: #34d399; padding: 3px 8px; border-radius: 999px; font-weight: 700; font-size: 0.8rem;">2.1x FASTER</span></td>
-          </tr>
-          <tr>
-            <td style="padding: 14px 20px; font-weight: 600;">100 Real-World Enterprise Projects</td>
-            <td style="padding: 14px 20px; color: #34d399; font-weight: 700;">1.54 s (100/100)</td>
-            <td style="padding: 14px 20px; color: #94a3b8;">—</td>
-            <td style="padding: 14px 20px; color: #94a3b8;">—</td>
-            <td style="padding: 14px 20px;"><span style="background: rgba(16, 185, 129, 0.2); color: #34d399; padding: 3px 8px; border-radius: 999px; font-weight: 700; font-size: 0.8rem;">100% PASS</span></td>
-          </tr>
-        </tbody>
-      </table>
+      <h2>📈 Performance, Honestly</h2>
+      <p>Native Rust kernels (vector, tensor, DataFrame) are fast — like NumPy, they are compiled code, not interpreter loops.
+      General VM code is comparable to, and sometimes slower than, CPython; AETHER does not claim to beat C++.
+      Earlier "2.1x faster than C++ / 33x Python" figures compared non-equivalent workloads and have been withdrawn.
+      See the README "Performance" section for the methodology any future comparison must follow.</p>
     </div>
   </section>
 
@@ -125,7 +85,7 @@
   <section id="features" class="features">
     <div class="section-header">
       <h2>Advanced Architecture Features</h2>
-      <p>Innovative computational primitives engineered directly into a zero-dependency Rust runtime.</p>
+      <p>Computational primitives built directly into the Rust runtime — no pip installs, no separate services.</p>
     </div>
     <div class="features-grid">
       <div class="feature-card">
@@ -214,7 +174,7 @@
   <footer>
     <div class="footer-container">
       <p>&copy; 2026 AETHER Core Team. Licensed under the MIT License.</p>
-      <p>Engineered with zero third-party dependencies in pure Rust.</p>
+      <p>Implemented in Rust; ships as a single binary with no separate runtime to install.</p>
     </div>
   </footer>
 
