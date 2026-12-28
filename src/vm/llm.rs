@@ -1072,17 +1072,17 @@ pub fn dequantize_ggml(ggml_type: u32, raw: &[u8], n_elems: usize) -> Result<Vec
     let mut out = vec![0.0f32; n_elems];
     match ggml_type {
         GGUF_TYPE_F32 => {
-            for (i, chunk) in raw.chunks_exact(4).take(n_elems).enumerate() {
+            for (i, chunk) in raw.as_chunks::<4>().0.iter().take(n_elems).enumerate() {
                 out[i] = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
             }
         }
         GGUF_TYPE_F16 => {
-            for (i, chunk) in raw.chunks_exact(2).take(n_elems).enumerate() {
+            for (i, chunk) in raw.as_chunks::<2>().0.iter().take(n_elems).enumerate() {
                 out[i] = f16_to_f32(u16::from_le_bytes([chunk[0], chunk[1]]));
             }
         }
         GGUF_TYPE_BF16 => {
-            for (i, chunk) in raw.chunks_exact(2).take(n_elems).enumerate() {
+            for (i, chunk) in raw.as_chunks::<2>().0.iter().take(n_elems).enumerate() {
                 out[i] = bf16_to_f32(u16::from_le_bytes([chunk[0], chunk[1]]));
             }
         }
@@ -1184,7 +1184,7 @@ pub fn quantize_ggml(ggml_type: u32, data: &[f32]) -> Result<Vec<u8>, String> {
             }
             let n_blocks = data.len() / 32;
             let mut buf = Vec::with_capacity(n_blocks * 34);
-            for blk in data.chunks_exact(32) {
+            for blk in data.as_chunks::<32>().0 {
                 let amax = blk.iter().fold(0.0f32, |m, &v| m.max(v.abs()));
                 let d = amax / 127.0;
                 let id = if d > 0.0 { 1.0 / d } else { 0.0 };
@@ -1205,7 +1205,7 @@ pub fn quantize_ggml(ggml_type: u32, data: &[f32]) -> Result<Vec<u8>, String> {
             }
             let n_blocks = data.len() / 32;
             let mut buf = Vec::with_capacity(n_blocks * 18);
-            for blk in data.chunks_exact(32) {
+            for blk in data.as_chunks::<32>().0 {
                 let amax = blk.iter().fold(0.0f32, |m, &v| m.max(v.abs()));
                 let d = amax / 7.0;
                 let id = if d > 0.0 { 1.0 / d } else { 0.0 };
@@ -1227,7 +1227,7 @@ pub fn quantize_ggml(ggml_type: u32, data: &[f32]) -> Result<Vec<u8>, String> {
             }
             let n_blocks = data.len() / 32;
             let mut buf = Vec::with_capacity(n_blocks * 20);
-            for blk in data.chunks_exact(32) {
+            for blk in data.as_chunks::<32>().0 {
                 let min_v = blk.iter().copied().fold(f32::INFINITY, f32::min);
                 let max_v = blk.iter().copied().fold(f32::NEG_INFINITY, f32::max);
                 let d = (max_v - min_v) / 15.0;
@@ -1251,7 +1251,7 @@ pub fn quantize_ggml(ggml_type: u32, data: &[f32]) -> Result<Vec<u8>, String> {
             }
             let n_blocks = data.len() / 32;
             let mut buf = Vec::with_capacity(n_blocks * 22);
-            for blk in data.chunks_exact(32) {
+            for blk in data.as_chunks::<32>().0 {
                 let amax = blk.iter().fold(0.0f32, |m, &v| m.max(v.abs()));
                 let d = amax / 15.0;
                 let id = if d > 0.0 { 1.0 / d } else { 0.0 };
