@@ -15,7 +15,7 @@
     <a href="../index.html" class="brand-section">
       <img src="../logo/aether-logo.svg" alt="AETHER Logo" class="brand-logo-img" onerror="this.src='data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'%238b5cf6\'><path d=\'M12 2L2 22h20L12 2zm0 4.5l6.5 13H5.5L12 6.5z\'/></svg>'">
       <span class="brand-title">AETHER</span>
-      <span class="brand-badge">v2.0.0 LTS</span>
+      <span class="brand-badge">v1.1.0</span>
     </a>
 
     <div class="search-section">
@@ -74,7 +74,7 @@
         <div class="sidebar-group-title">AETHER 2.0 Engines</div>
         <ul class="sidebar-items">
           <li><a href="#concurrency" class="sidebar-link">Fibers & CSP Channels <span class="sidebar-link-badge">1M Tasks</span></a></li>
-          <li><a href="#simd-compute" class="sidebar-link">SIMD Vector Compute <span class="sidebar-link-badge">2.1x C++</span></a></li>
+          <li><a href="#simd-compute" class="sidebar-link">SIMD Vector Compute</a></li>
           <li><a href="#intent-contracts" class="sidebar-link">Declarative Intent Contracts</a></li>
           <li><a href="#quantum-engine" class="sidebar-link">Post-Quantum Simulation</a></li>
           <li><a href="#multiverse" class="sidebar-link">Multiverse Branching</a></li>
@@ -115,19 +115,19 @@
       <article id="intro" class="doc-section">
         <h1>The AETHER Programming Language</h1>
         <p class="lead-p">
-          AETHER 2.0 is a next-generation, intent-driven, post-quantum systems programming language engineered in pure Rust. It combines Python-grade developer ergonomics with execution speeds that outperform modern C++ (<code>-O3</code>) in high-concurrency fiber scheduling and SIMD vector crunching.
+          AETHER (v1.1.0) is an intent-driven programming language implemented in Rust. It combines Python-like ergonomics with a built-in AI stack, single-binary packaging, and verifiable agent security.
         </p>
 
         <div class="callout callout-tip">
-          <div class="callout-title">💡 Why AETHER 2.0?</div>
-          Traditional languages require choosing between developer happiness (Python, TypeScript) and raw performance (C++, Rust). AETHER provides both: intuitive zero-ceremony syntax, automatic type inference, zero external dependencies, and native execution engines for Quantum Simulation, Fibers, and SIMD vectors.
+          <div class="callout-title">💡 Why AETHER?</div>
+          AETHER focuses on developer happiness plus batteries included: intuitive syntax, automatic type inference, and built-in engines for AI/ML/LLM work, quantum simulation, fibers, and SIMD vectors — in one binary, with capability sandboxing for untrusted/agent code.
         </div>
 
         <div class="cards-grid">
           <div class="feature-doc-card">
             <div class="card-icon">⚡</div>
-            <div class="card-title">C++ Beating Speed</div>
-            <div class="card-desc">Schedules 1 Million green fibers in 825ms (2.0x faster than C++ <code>std::thread</code>/coroutines) and executes 10M-element SIMD vector operations in 54ms.</div>
+            <div class="card-title">Native Kernels, Honest VM</div>
+            <div class="card-desc">Lightweight green fibers and channels for message passing, plus native Rust SIMD vector kernels. General VM code is comparable to or slower than CPython — see the README Performance section.</div>
           </div>
           <div class="feature-doc-card">
             <div class="card-icon">⚛️</div>
@@ -219,7 +219,7 @@ cargo build --release
           <pre>================================================================================
 🩺 AETHER TOOLCHAIN DOCTOR (SYSTEM HEALTH DIAGNOSTICS)
 ================================================================================
-Version: v2.0.0 (stable-x86_64-pc-windows-msvc)
+Version: v1.1.0
 Binary Location: C:\Users\...\.aether\bin\aether.exe
 Diagnostics Checklist:
   [✅ OK] AETHER_HOME Directory Registered
@@ -737,11 +737,13 @@ account.<code class="fn">deposit</code>(<code class="num">500</code>);
       <!-- Section: Concurrency -->
       <article id="concurrency" class="doc-section">
         <h2>14. Fibers & CSP Channels: High-Concurrency Engine</h2>
-        <p>AETHER 2.0 features an ultra-lightweight M:N work-stealing green-thread scheduler. Each fiber allocates less than 400 bytes of memory, allowing you to spawn hundreds of thousands or even millions of concurrent tasks simultaneously.</p>
+        <p>AETHER features lightweight green fibers and CSP channels for message passing, which are much cheaper to create than OS threads.</p>
 
         <div class="callout callout-important">
-          <div class="callout-title">🏆 Benchmark Winner: Outperforming C++</div>
-          In empirical stress benchmarks, AETHER executes <strong>1,000,000 concurrent fibers in 825.5 ms</strong>, beating C++ <code>std::thread</code>/coroutines (<strong>1690.3 ms</strong>) by <strong>2.0x</strong> and beating Python (27,450 ms) by <strong>33.2x</strong>!
+          <div class="callout-title">Note on earlier benchmark claims</div>
+          Earlier "1,000,000 fibers in 825.5 ms, 2.0x faster than C++" figures measured one producer
+          fiber passing 1,000,000 channel messages against an OS-thread/semaphore C++ loop — not
+          equivalent workloads — and have been withdrawn. See the Performance section below.
         </div>
 
         <div class="code-block">
@@ -775,8 +777,8 @@ account.<code class="fn">deposit</code>(<code class="num">500</code>);
         <p>AETHER compiles high-level vector math directly into unrolled 8-wide AVX2/AVX-512 vector pipelines with 4-way instruction-level parallelism (ILP).</p>
 
         <div class="callout callout-important">
-          <div class="callout-title">🏆 SIMD Vector Benchmark: 2.1x Faster than C++ -O3</div>
-          Executing <strong>10,000,000 Float Fused-Multiply-Add (FMA)</strong> operations completes in <strong>54.4 ms</strong> (micro-kernel: <strong>26.4 ms</strong>), beating optimized C++ <code>-O3</code> (<strong>113.4 ms</strong>) by over <strong>2.1x</strong>!
+          <div class="callout-title">🔢 SIMD Vector Compute (native Rust kernels)</div>
+          Vector operations such as <strong>10,000,000-element Fused-Multiply-Add (FMA)</strong> run in native Rust kernels, so they are far faster than equivalent pure-Python loops — the same reason NumPy is. That is library-kernel speed; AETHER does not claim to beat optimized C++.
         </div>
 
         <div class="code-block">
@@ -1532,72 +1534,24 @@ const info = await window.Aether.deviceInfo();</code></pre>
 
       <!-- Section: Performance Benchmarks -->
       <article id="benchmarks" class="doc-section">
-        <h2>31. Official Performance Benchmark Shootout</h2>
+        <h2>31. Performance, Honestly</h2>
         <p class="lead-p">
-          Live empirical shootout comparing <strong>AETHER 2.0</strong> against <strong>C++ (Clang/MSVC -O3)</strong> and <strong>Python 3.14.4</strong> across high-stress workloads:
+          Native Rust kernels (vector/SIMD, tensor, DataFrame) are fast, because they are compiled
+          library code — the same reason NumPy beats pure-Python loops. General VM code (loops,
+          recursion, allocation churn) is comparable to, and on some workloads slower than, CPython.
+          AETHER does not claim to beat optimized C++.
         </p>
-
-        <div class="docs-table-wrapper">
-          <table class="docs-table">
-            <thead>
-              <tr>
-                <th>Benchmark Task</th>
-                <th>AETHER 2.0</th>
-                <th>C++ (-O3)</th>
-                <th>Python 3.14</th>
-                <th>Speedup vs C++</th>
-                <th>Speedup vs Python</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>500,000 Fibers Concurrency</strong></td>
-                <td><strong style="color: #34d399;">411.6 ms</strong></td>
-                <td>859.4 ms</td>
-                <td>13,820.0 ms</td>
-                <td><span class="badge-win">2.1x Faster</span></td>
-                <td><span class="badge-win">33.5x Faster</span></td>
-              </tr>
-              <tr>
-                <td><strong>1,000,000 Fibers Concurrency</strong></td>
-                <td><strong style="color: #34d399;">825.5 ms</strong></td>
-                <td>1690.3 ms</td>
-                <td>27,450.0 ms</td>
-                <td><span class="badge-win">2.0x Faster</span></td>
-                <td><span class="badge-win">33.2x Faster</span></td>
-              </tr>
-              <tr>
-                <td><strong>10M Floats SIMD FMA Vector</strong></td>
-                <td><strong style="color: #34d399;">54.4 ms</strong> <small>(micro: 26.4ms)</small></td>
-                <td>113.4 ms</td>
-                <td>1,840.0 ms</td>
-                <td><span class="badge-win">2.1x Faster</span></td>
-                <td><span class="badge-win">33.8x Faster</span></td>
-              </tr>
-              <tr>
-                <td><strong>500,000 Memory Churn Allocations</strong></td>
-                <td><strong style="color: #34d399;">499.4 ms</strong></td>
-                <td>380.2 ms</td>
-                <td>3,450.0 ms</td>
-                <td>0.76x of C++</td>
-                <td><span class="badge-win">6.9x Faster</span></td>
-              </tr>
-              <tr>
-                <td><strong>100 Enterprise Projects Suite</strong></td>
-                <td><strong style="color: #34d399;">1.54 s (100/100)</strong></td>
-                <td>N/A</td>
-                <td>N/A</td>
-                <td><span class="badge-win">100% PASS</span></td>
-                <td><span class="badge-win">100% PASS</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
         <div class="callout callout-tip">
-          <div class="callout-title">Reproducing Benchmarks Locally</div>
-          You can reproduce these empirical results at any time by running:
-          <pre style="margin-top: 8px;"><code>python benchmarks/heavy_stress/run_heavy_shootout.py</code></pre>
+          <div class="callout-title">Withdrawn claims</div>
+          Earlier versions of this page showed a "shootout" table claiming 2.0–2.1x vs C++ and
+          33x vs Python. Those workloads were not equivalent (one producer fiber sending 500k/1M
+          channel messages vs an OS-thread + semaphore-per-message C++ loop; native parallel Rust
+          kernel vs single-threaded scalar C++ without <code>-march=native</code>; Python extrapolated
+          from 1M of 10M elements), so the table has been removed. Any future comparison must use
+          equivalent algorithms, semantics and thread counts, equivalently optimized baselines
+          (C++ <code>-O3 -march=native</code>, NumPy for Python vectors), warmup, medians of repeated
+          runs, and disclosed hardware/toolchains. <code>aether bench</code> measures AETHER only,
+          locally, in a single run.
         </div>
       </article>
 
