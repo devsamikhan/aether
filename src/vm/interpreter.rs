@@ -111,6 +111,7 @@ impl VM {
         super::timetravel_tui::register_timetravel_tui_module(&mut vm.globals);
         super::flow::register_flow_module(&mut vm.globals);
         super::proof::register_proof_module(&mut vm.globals);
+        super::agent_guard::register_agent_guard_module(&mut vm.globals);
         super::graph::register_graph_module(&mut vm.globals);
         super::hotreload::register_hotreload_module(&mut vm.globals);
         super::regex_engine::register_regex_module(&mut vm.globals);

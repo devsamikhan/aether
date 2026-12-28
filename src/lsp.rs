@@ -250,7 +250,18 @@ impl AetherLanguageServer {
                 * `Proof.verify(source)`: Runs built-in symbolic contract verifier\n\
                 * `Proof.to_lean(source)`: Transpiles AETHER `intent` contracts into zero-`sorry` Lean 4 theorems\n\
                 * `Proof.verify_lean(source, emit_path?)`: Proves contracts with the real `lean` kernel and returns a SHA-256 certificate\n\
+                * `Proof.optimize_report(source)`: Measures bytecode & check savings from Lean 4 Proof-Guided Optimization\n\
                 * `Proof.lean_available()`: Checks whether the Lean 4 kernel is installed"
+                    .to_string(),
+            ),
+            "AgentGuard" => Some(
+                "### AETHER Proof-Gated AI Agent Firewall & Flight Recorder\n\
+                Secures autonomous AI agents with Lean 4 policy approval, prompt-injection defense, tool allowlists, budgets, and tamper-evident SHA-256 logs:\n\
+                * `AgentGuard.new(name, allowed_tools?, max_calls?)`: Creates a guarded agent\n\
+                * `AgentGuard.attach_lean_policy(guard, intent_src)`: Requires Lean 4 kernel approval before tool execution\n\
+                * `AgentGuard.check_input(text)`: Scans untrusted prompts for injection/SQLi/traversal\n\
+                * `AgentGuard.execute_tool(guard, tool, payload)`: Evaluates, enforces, and logs action\n\
+                * `AgentGuard.verify_ledger(guard)`: Cryptographically verifies SHA-256 flight chain"
                     .to_string(),
             ),
             "M3" => Some(

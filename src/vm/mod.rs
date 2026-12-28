@@ -1,4 +1,5 @@
 pub mod actor;
+pub mod agent_guard;
 pub mod ai_engine;
 pub mod bio;
 pub mod bytecode;

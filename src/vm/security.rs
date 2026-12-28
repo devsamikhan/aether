@@ -427,6 +427,8 @@ fn scan_statement(
 
             if expr_is_untrusted_input(init, tainted_vars) {
                 tainted_vars.insert(name.clone());
+            } else {
+                tainted_vars.remove(name);
             }
             scan_expr(init, tainted_vars, findings);
         }
@@ -434,13 +436,49 @@ fn scan_statement(
             if let Expr::Ident(name, _) = target {
                 if expr_is_untrusted_input(value, tainted_vars) {
                     tainted_vars.insert(name.clone());
+                } else {
+                    tainted_vars.remove(name);
                 }
             }
             scan_expr(value, tainted_vars, findings);
         }
         Statement::FnDef { body, .. } | Statement::IntentDef { body, .. } => {
+            let mut local_taint = tainted_vars.clone();
+            for s in &body.statements {
+                scan_statement(s, &mut local_taint, findings);
+            }
+            if let Some(res) = &body.result {
+                scan_expr(res, &local_taint, findings);
+            }
+        }
+        Statement::Return { value: Some(v), .. } => scan_expr(v, tainted_vars, findings),
+        Statement::For { iter, body, .. } => {
+            scan_expr(iter, tainted_vars, findings);
             for s in &body.statements {
                 scan_statement(s, tainted_vars, findings);
+            }
+            if let Some(res) = &body.result {
+                scan_expr(res, tainted_vars, findings);
+            }
+        }
+        Statement::TryCatch {
+            try_block,
+            handlers,
+            finally_block,
+            ..
+        } => {
+            for s in &try_block.statements {
+                scan_statement(s, tainted_vars, findings);
+            }
+            for h in handlers {
+                for s in &h.body.statements {
+                    scan_statement(s, tainted_vars, findings);
+                }
+            }
+            if let Some(fb) = finally_block {
+                for s in &fb.statements {
+                    scan_statement(s, tainted_vars, findings);
+                }
             }
         }
         Statement::While {
@@ -475,6 +513,44 @@ fn scan_statement(
     }
 }
 
+fn callee_full_name(callee: &Expr) -> String {
+    match callee {
+        Expr::Ident(n, _) => n.clone(),
+        Expr::Member(obj, m, _) => {
+            if let Expr::Ident(o, _) = obj.as_ref() {
+                format!("{}.{}", o, m)
+            } else {
+                m.clone()
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+fn is_sanitizer_call(name: &str) -> bool {
+    matches!(
+        name,
+        "int"
+            | "float"
+            | "bool"
+            | "len"
+            | "sanitize"
+            | "escape_sql"
+            | "validate_path"
+            | "Crypto.sha256"
+            | "Crypto.hmac_sha256"
+            | "AgentGuard.check_input"
+    )
+}
+
+fn is_taint_source_call(name: &str) -> bool {
+    matches!(
+        name,
+        "input" | "env" | "Net.get" | "Net.fetch" | "Http.get" | "Http.post" | "Request.body"
+    ) || name.starts_with("Net.")
+        || name.starts_with("Http.")
+}
+
 fn expr_is_untrusted_input(expr: &Expr, tainted_vars: &std::collections::HashSet<String>) -> bool {
     match expr {
         Expr::Ident(name, _) => {
@@ -485,10 +561,12 @@ fn expr_is_untrusted_input(expr: &Expr, tainted_vars: &std::collections::HashSet
                 || name.contains("query_param")
         }
         Expr::Call(callee, args, _) => {
-            if let Expr::Ident(fn_name, _) = callee.as_ref() {
-                if fn_name == "input" {
-                    return true;
-                }
+            let fn_name = callee_full_name(callee);
+            if is_sanitizer_call(&fn_name) {
+                return false;
+            }
+            if is_taint_source_call(&fn_name) {
+                return true;
             }
             args.iter()
                 .any(|a| expr_is_untrusted_input(a, tainted_vars))
@@ -510,46 +588,171 @@ fn scan_expr(
 ) {
     match expr {
         Expr::Call(callee, args, span) => {
-            let callee_name = match callee.as_ref() {
-                Expr::Ident(n, _) => n.clone(),
-                Expr::Member(obj, m, _) => {
-                    if let Expr::Ident(o, _) = obj.as_ref() {
-                        format!("{}.{}", o, m)
-                    } else {
-                        m.clone()
-                    }
-                }
-                _ => String::new(),
-            };
+            let callee_name = callee_full_name(callee);
 
+            // 1. SQL Injection taint sink (direct concat OR tainted variable built from untrusted input)
             let is_sql_sink = callee_name.ends_with(".execute")
                 || callee_name.ends_with(".query")
                 || callee_name == "Sql.execute"
                 || callee_name == "Database.query";
-
             if is_sql_sink && !args.is_empty() {
                 let first_arg = &args[0];
-                let is_dynamic_concat = matches!(
-                    first_arg,
-                    Expr::Binary(_, BinaryOp::Add, _, _) | Expr::FString(_, _)
-                );
-                if is_dynamic_concat && expr_is_untrusted_input(first_arg, tainted_vars) {
+                if expr_is_untrusted_input(first_arg, tainted_vars) {
                     findings.push(SecurityFinding {
                         severity: "HIGH".to_string(),
                         category: "SqlInjectionTaint".to_string(),
                         message: format!(
-                            "Tainted input concatenated directly into SQL sink '{}'",
+                            "Tainted input flows into SQL sink '{}'; use parameterized queries or sanitize()",
                             callee_name
                         ),
                         line: span.line,
                     });
                 }
             }
+
+            // 2. Path Traversal taint sink
+            let is_file_sink = matches!(
+                callee_name.as_str(),
+                "File.read" | "File.write" | "File.append" | "File.delete" | "File.remove"
+            );
+            if is_file_sink && !args.is_empty() && expr_is_untrusted_input(&args[0], tainted_vars) {
+                findings.push(SecurityFinding {
+                    severity: "HIGH".to_string(),
+                    category: "PathTraversalTaint".to_string(),
+                    message: format!(
+                        "Untrusted input passed directly as file path to '{}'; validate with validate_path() or sandbox()",
+                        callee_name
+                    ),
+                    line: span.line,
+                });
+            }
+
+            // 3. Command / Code Injection sink
+            let is_exec_sink = matches!(
+                callee_name.as_str(),
+                "eval" | "exec" | "os.system" | "Process.run" | "Shell.exec" | "Command.run"
+            );
+            if is_exec_sink
+                && args
+                    .iter()
+                    .any(|a| expr_is_untrusted_input(a, tainted_vars))
+            {
+                findings.push(SecurityFinding {
+                    severity: "CRITICAL".to_string(),
+                    category: "CommandInjectionTaint".to_string(),
+                    message: format!(
+                        "Untrusted input flows into execution sink '{}'; wrap in AgentGuard.execute_tool() or sandbox()",
+                        callee_name
+                    ),
+                    line: span.line,
+                });
+            }
+
+            // 4. Prompt-Injection surface (raw untrusted input sent to LLM without AgentGuard)
+            let is_llm_sink = callee_name.starts_with("LLM.") && callee_name.contains("generate");
+            if is_llm_sink
+                && args
+                    .iter()
+                    .any(|a| expr_is_untrusted_input(a, tainted_vars))
+            {
+                findings.push(SecurityFinding {
+                    severity: "MEDIUM".to_string(),
+                    category: "PromptInjectionSurface".to_string(),
+                    message: format!(
+                        "Untrusted input passed directly to '{}' without AgentGuard.check_input()",
+                        callee_name
+                    ),
+                    line: span.line,
+                });
+            }
+
+            for a in args {
+                scan_expr(a, tainted_vars, findings);
+            }
         }
         Expr::Binary(l, _, r, _) => {
             scan_expr(l, tainted_vars, findings);
             scan_expr(r, tainted_vars, findings);
         }
+        Expr::If {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            scan_expr(condition, tainted_vars, findings);
+            let mut then_taint = tainted_vars.clone();
+            for s in &then_branch.statements {
+                scan_statement(s, &mut then_taint, findings);
+            }
+            if let Some(eb) = else_branch {
+                let mut else_taint = tainted_vars.clone();
+                for s in &eb.statements {
+                    scan_statement(s, &mut else_taint, findings);
+                }
+            }
+        }
+        Expr::FString(parts, _) => {
+            for p in parts {
+                scan_expr(p, tainted_vars, findings);
+            }
+        }
         _ => {}
     }
+}
+
+/// Formats security findings as machine-readable JSON.
+pub fn findings_to_json(file: &str, findings: &[SecurityFinding]) -> String {
+    let items: Vec<String> = findings
+        .iter()
+        .map(|f| {
+            format!(
+                "    {{\"severity\": \"{}\", \"category\": \"{}\", \"line\": {}, \"message\": \"{}\"}}",
+                escape_json_str(&f.severity),
+                escape_json_str(&f.category),
+                f.line,
+                escape_json_str(&f.message)
+            )
+        })
+        .collect();
+    format!(
+        "{{\n  \"tool\": \"AETHER Security Audit\",\n  \"file\": \"{}\",\n  \"finding_count\": {},\n  \"findings\": [\n{}\n  ]\n}}\n",
+        escape_json_str(file),
+        findings.len(),
+        items.join(",\n")
+    )
+}
+
+/// Formats security findings as SARIF 2.1.0 for GitHub Code Scanning / enterprise CI/CD.
+pub fn findings_to_sarif(file: &str, findings: &[SecurityFinding]) -> String {
+    let results: Vec<String> = findings
+        .iter()
+        .map(|f| {
+            let level = match f.severity.as_str() {
+                "CRITICAL" | "HIGH" => "error",
+                "MEDIUM" => "warning",
+                _ => "note",
+            };
+            format!(
+                "        {{\"ruleId\": \"AETHER/{}\", \"level\": \"{}\", \"message\": {{\"text\": \"{}\"}}, \"locations\": [{{\"physicalLocation\": {{\"artifactLocation\": {{\"uri\": \"{}\"}}, \"region\": {{\"startLine\": {}}}}}}}]}}",
+                escape_json_str(&f.category),
+                level,
+                escape_json_str(&f.message),
+                escape_json_str(file),
+                f.line.max(1)
+            )
+        })
+        .collect();
+
+    format!(
+        "{{\n  \"version\": \"2.1.0\",\n  \"$schema\": \"https://json.schemastores.org/sarif-2.1.0.json\",\n  \"runs\": [\n    {{\n      \"tool\": {{\n        \"driver\": {{\n          \"name\": \"AETHER Security & Taint Analyzer\",\n          \"informationUri\": \"https://github.com/devsamikhan/aether\"\n        }}\n      }},\n      \"results\": [\n{}\n      ]\n    }}\n  ]\n}}\n",
+        results.join(",\n")
+    )
+}
+
+fn escape_json_str(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }

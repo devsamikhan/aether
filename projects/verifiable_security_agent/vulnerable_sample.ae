@@ -1,0 +1,7 @@
+// Deliberately vulnerable sample script for testing `aether audit --security --sarif`
+let api_key = "sk-demo-hardcoded-key-123456"
+let user_cmd = input("Enter command: ")
+let sql = "SELECT * FROM users WHERE name = '" + user_cmd + "'"
+DB.query(sql)
+File.read(user_cmd)
+Process.run(user_cmd)

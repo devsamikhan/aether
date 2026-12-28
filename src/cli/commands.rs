@@ -325,69 +325,109 @@ pub fn run_verify(file: &str, use_lean: bool, emit_lean: Option<&str>) -> Result
     Ok(())
 }
 
-pub fn run_check(file: &str) -> Result<(), String> {
+pub fn run_check(
+    file: &str,
+    security_only: bool,
+    json_out: bool,
+    sarif_path: Option<&str>,
+    strict: bool,
+) -> Result<(), String> {
     let src =
         std::fs::read_to_string(file).map_err(|e| format!("Failed to read '{}': {}", file, e))?;
-    println!(
-        "=== AETHER Static Type, Lint & Security Audit: {} ===",
-        file
-    );
 
     let prog = aether::syntax::parse(&src).map_err(|(e, span)| {
         aether::syntax::diagnostics::render_diagnostic_snippet(&src, span.line, span.col, &e, None)
     })?;
 
-    let mut tc = aether::types::checker::TypeChecker::new();
-    let type_errors: Vec<String> = match tc.check_program(&prog) {
-        Ok(()) => Vec::new(),
-        Err(errs) => errs,
-    };
-    let lint_warnings = aether::syntax::diagnostics::lint_source(&src).unwrap_or_default();
-    let sec_findings = aether::vm::security::scan_source_security(&src).unwrap_or_default();
-
-    for te in &type_errors {
-        println!("  [TypeError] {}", te);
-    }
-    for w in &lint_warnings {
-        println!(
-            "{}",
-            aether::syntax::diagnostics::render_diagnostic_snippet(
-                &src,
-                w.line,
-                1,
-                &format!("[Lint:{}] {}", w.code, w.message),
-                None
-            )
-        );
-    }
-    for sf in &sec_findings {
-        println!(
-            "{}",
-            aether::syntax::diagnostics::render_diagnostic_snippet(
-                &src,
-                sf.line,
-                1,
-                &format!("[Security:{}:{}] {}", sf.severity, sf.category, sf.message),
-                None
-            )
-        );
-    }
-    println!(
-        "Summary: {} type errors, {} lint warnings, {} security findings",
-        type_errors.len(),
-        lint_warnings.len(),
-        sec_findings.len()
-    );
-
-    if type_errors.is_empty() {
-        Ok(())
+    let type_errors: Vec<String> = if security_only {
+        Vec::new()
     } else {
-        Err(format!(
+        let mut tc = aether::types::checker::TypeChecker::new();
+        match tc.check_program(&prog) {
+            Ok(()) => Vec::new(),
+            Err(errs) => errs,
+        }
+    };
+    let lint_warnings = if security_only {
+        Vec::new()
+    } else {
+        aether::syntax::diagnostics::lint_source(&src).unwrap_or_default()
+    };
+    let sec_findings = aether::vm::security::scan_program_security(&prog);
+
+    if let Some(sp) = sarif_path {
+        let sarif = aether::vm::security::findings_to_sarif(file, &sec_findings);
+        std::fs::write(sp, sarif)
+            .map_err(|e| format!("Failed to write SARIF report '{}': {}", sp, e))?;
+    }
+
+    if json_out {
+        println!(
+            "{}",
+            aether::vm::security::findings_to_json(file, &sec_findings)
+        );
+    } else {
+        println!(
+            "=== AETHER Static Type, Lint & Security Audit: {} ===",
+            file
+        );
+        for te in &type_errors {
+            println!("  [TypeError] {}", te);
+        }
+        for w in &lint_warnings {
+            println!(
+                "{}",
+                aether::syntax::diagnostics::render_diagnostic_snippet(
+                    &src,
+                    w.line,
+                    1,
+                    &format!("[Lint:{}] {}", w.code, w.message),
+                    None
+                )
+            );
+        }
+        for sf in &sec_findings {
+            println!(
+                "{}",
+                aether::syntax::diagnostics::render_diagnostic_snippet(
+                    &src,
+                    sf.line,
+                    1,
+                    &format!("[Security:{}:{}] {}", sf.severity, sf.category, sf.message),
+                    None
+                )
+            );
+        }
+        if let Some(sp) = sarif_path {
+            println!("SARIF 2.1.0 Report Written: {}", sp);
+        }
+        println!(
+            "Summary: {} type errors, {} lint warnings, {} security findings",
+            type_errors.len(),
+            lint_warnings.len(),
+            sec_findings.len()
+        );
+    }
+
+    let high_or_crit = sec_findings
+        .iter()
+        .filter(|f| f.severity == "HIGH" || f.severity == "CRITICAL")
+        .count();
+
+    if !type_errors.is_empty() {
+        return Err(format!(
             "{} type error(s) detected in '{}'",
             type_errors.len(),
             file
-        ))
+        ));
     }
+    if strict && high_or_crit > 0 {
+        return Err(format!(
+            "{} HIGH/CRITICAL security finding(s) blocked by --strict in '{}'",
+            high_or_crit, file
+        ));
+    }
+    Ok(())
 }
 
 pub fn run_lint(file: &str) -> Result<(), String> {

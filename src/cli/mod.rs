@@ -67,9 +67,23 @@ enum Commands {
         #[arg(long = "emit-lean", value_name = "PATH")]
         emit_lean: Option<String>,
     },
-    /// Run static type checking, linting, and security scanning
+    /// Run static type checking, linting, taint tracking, and security scanning (SARIF/JSON)
     #[command(visible_alias = "audit")]
-    Check { file: String },
+    Check {
+        file: String,
+        /// Focus output on security & taint analysis findings
+        #[arg(long)]
+        security: bool,
+        /// Emit machine-readable JSON security report (stdout or file via --out)
+        #[arg(long)]
+        json: bool,
+        /// Write a SARIF 2.1.0 report for CI/CD & GitHub Code Scanning
+        #[arg(long, value_name = "PATH")]
+        sarif: Option<String>,
+        /// Fail with exit code 1 if any HIGH or CRITICAL security finding is detected
+        #[arg(long)]
+        strict: bool,
+    },
     /// Run the static linter on an AETHER file
     Lint { file: String },
     /// Format an AETHER source file
@@ -390,7 +404,13 @@ fn dispatch(cmd: Commands) -> Result<(), String> {
             lean,
             emit_lean,
         } => commands::run_verify(&file, lean, emit_lean.as_deref()),
-        Commands::Check { file } => commands::run_check(&file),
+        Commands::Check {
+            file,
+            security,
+            json,
+            sarif,
+            strict,
+        } => commands::run_check(&file, security, json, sarif.as_deref(), strict),
         Commands::Lint { file } => commands::run_lint(&file),
         Commands::Fmt { file, write } => commands::run_fmt(&file, write),
         Commands::Disasm { file } => commands::run_disasm(&file),
