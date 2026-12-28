@@ -1,6 +1,6 @@
-# Installing & Distributing AETHER 2.0
+# Installing & Distributing AETHER (v1.1.0)
 
-AETHER 2.0 is a modern, high-performance, intent-driven programming language featuring native tensor autograd, quantum state simulation, CRDT swarms, graph traversals, and Erlang-grade live code swapping.
+AETHER is an intent-driven programming language featuring native tensor autograd, quantum state simulation, CRDT swarms, graph traversals, and Erlang-grade live code swapping.
 
 AETHER ships as a **standalone, zero-dependency native binary**. It requires no separate runtime, no external DLLs, no Python/Node.js dependencies, and no administrator privileges.
 

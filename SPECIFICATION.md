@@ -1,5 +1,7 @@
 # AETHER Language Specification
-## Version 0.1.0-alpha
+## Language version 1.1.0
+
+> Note: this specification describes the language as designed; parts of it may lag or run ahead of the 1.1.0 implementation. `Cargo.toml` is the version of record.
 
 ---
 

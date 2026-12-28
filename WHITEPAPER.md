@@ -157,17 +157,20 @@ We define five post-quantum hyper-algorithms utilizing AETHER's unique features:
 ---
 
 ## 12. Benchmark Results
-AETHER's simulated runtime was benchmarked against classical standards (N = 10,000):
 
-| Algorithm | Classical | AETHER | Speedup |
-|-----------|-----------|--------|---------|
-| Sorting | QuickSort: 132,877 ops | CollapseSort: 1 cycle | 132,877x |
-| Pathfinding | Dijkstra: 182,877 ops | Pathtracer: 1 cycle | 182,877x |
-| Search | Binary: 14 ops | GroverSwarm: 10 ops | 1.4x |
-| Compression | LZMA: 8x | Tensor: 1024x | 128x denser |
-| Consensus | SHA-256: 10m | Entangled: 0ms | Instantaneous |
+There are currently **no validated cross-language benchmark results** for
+AETHER. An earlier version of this section presented simulated/theoretical
+complexity figures (e.g. "CollapseSort: 1 cycle", "132,877x speedup") in a
+table headed "Benchmark Results"; those were not measurements on physical
+hardware and must not be cited as performance results. The quantum algorithms
+discussed in this paper run as classical state-vector simulations, so their
+cost grows exponentially with qubit count, like any simulator.
 
-> **Note**: These results represent simulated complexity analysis and theoretical post-quantum complexity bounds, not runs on physical hardware. Physical quantum hardware verification is a future research direction.
+For measured performance, see the README "Performance" section: native Rust
+kernels are fast, general VM code is comparable to or slower than CPython, and
+any future published comparison must follow the methodology stated there
+(equivalent workloads and thread counts, equivalently optimized baselines,
+warmup, medians, disclosed hardware/toolchains).
 
 ---
 

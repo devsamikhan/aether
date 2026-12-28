@@ -1,6 +1,7 @@
 # Build artifacts
 /target/
-Cargo.lock
+# Cargo.lock is committed on purpose: this is a binary crate, and the
+# lockfile makes builds/CI caches reproducible.
 *.exe
 *.obj
 *.pdb
